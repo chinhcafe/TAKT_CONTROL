@@ -1,5 +1,22 @@
 # Changelog
 
+## Chưa phát hành - dây chuyền và hub
+
+### Thêm
+- **Dây chuyền nhiều trạm**: một trạm làm hub (`--hub`, `hub.enabled`); trạm ghép bằng mã dùng một lần; cài đặt chung của chuyền (tên, sản phẩm + tact, ca + giờ nghỉ, công nhân, nguyên nhân chờ, ngưỡng cảnh báo, sàn/trần) do leader khai báo ở hub và bị khóa ở trạm; kiểu nối tiếp (một takt) hoặc độc lập; một leader quản lý nhiều chuyền.
+- **Thu thập dữ liệu**: hộp thư đi `sync_log` (cùng transaction), đẩy theo lô, hub xác nhận mốc, chịu được hub/mạng đứt; trạng thái sống của ca đang mở.
+- **Báo cáo cả chuyền** (`core/line_report.py`): sản lượng, takt, điểm nghẽn, tồn giữa chuyền (WIP), Pareto dừng chờ, đổi mã, công nhân, sẵn sàng/hiệu suất/OEE (chưa có chất lượng), CSV.
+- **Đổi công nhân giữa ca** (`worker_changes`), dữ liệu mang công nhân của thời điểm đó.
+- Giao diện: nút công nhân, tab Cài đặt → Dây chuyền, quản lý dây chuyền ở hub (tổng quan, cấu hình, trạm, báo cáo, tài khoản).
+- Schema v4; `tools/line_demo.py`; `config/demo_line.yaml`; `pi_verify.py line` và `deploy_to_pi.bat verify line`; ảnh 31–40.
+
+### Sửa
+- Hub dùng kết nối SQLite riêng + khóa (kết nối chung với luồng điều khiển làm hỏng con trỏ đọc).
+- Báo cáo hub dùng bộ cộng dồn sống cho ca còn mở (run chưa đóng chưa có thời gian hiệu dụng trong log).
+
+### Kiểm thử
+- 135 test trên PC và trên Raspberry Pi 400 (Python 3.11); `verify line` 15/15 và `verify all` 67/67 trên Pi thật (hub + 3 trạm là 3 tiến trình, tắt/bật hub, khóa cài đặt, báo cáo, đổi công nhân). Chưa thử nhiều Pi qua LAN thật.
+
 ## v0.1.0 (2026-11-13) - bản đầu tiên
 
 ### Thêm

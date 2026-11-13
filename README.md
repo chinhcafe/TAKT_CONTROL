@@ -1,6 +1,6 @@
 # TAKT_CONTROL — Giám sát Tact Time
 
-Ứng dụng giám sát tact time cho trạm sản xuất, chạy trên **Raspberry Pi 400** (Raspberry Pi OS Bookworm 64-bit). Mỗi Pi quản lý 1–2 vị trí; mỗi tín hiệu hoàn thành sản phẩm (GPIO, nút USB, hoặc giả lập) được đếm so với tact mục tiêu, hiển thị realtime cho công nhân và leader.
+Ứng dụng giám sát tact time cho trạm sản xuất, chạy trên **Raspberry Pi 400** (Raspberry Pi OS Bookworm 64-bit). Mỗi Pi quản lý 1–2 vị trí; nhiều Pi ghép thành **dây chuyền** do một trạm kiêm hub tổng hợp; mỗi tín hiệu hoàn thành sản phẩm (GPIO, nút USB, hoặc giả lập) được đếm so với tact mục tiêu, hiển thị realtime cho công nhân và leader.
 
 Giao diện **tiếng Việt**; mã nguồn, tên biến, comment tiếng Anh.
 
@@ -14,6 +14,7 @@ Giao diện **tiếng Việt**; mã nguồn, tên biến, comment tiếng Anh.
 * **Lọc nhiễu thông minh**: chống nhiễu cứng + **sàn cycle** (tín hiệu quá sớm bị loại mà không làm lệch đồng hồ chu kỳ) + đánh dấu cycle quá dài.
 * **Chế độ chờ** (hỏng thiết bị, thiếu vật tư…): đóng băng đồng hồ, tính thời gian dừng, **bắt buộc nêu nguyên nhân** khi kết thúc.
 * Giờ nghỉ (kể cả qua nửa đêm), nhiều ca, phục hồi sau mất điện, tổng kết cuối ca + câu khích lệ, CSV tự xuất, lịch sử ca.
+* **Dây chuyền (v0.2.0)**: một trạm làm **hub**; các trạm ghép vào bằng mã dùng một lần. Leader khai báo ở hub **cài đặt chung** (tên chuyền, sản phẩm + tact, ca + giờ nghỉ, công nhân, nguyên nhân chờ, ngưỡng) và các trạm nhận về (bị khóa ở trạm); kiểu **nối tiếp** (một takt chung) hoặc độc lập. Dữ liệu từng trạm được **đẩy về hub** (hộp thư đi: hub tắt thì xếp hàng, không mất) để xem **báo cáo cả chuyền**: sản lượng, điểm nghẽn, tồn giữa chuyền, Pareto dừng chờ, đổi mã, công nhân, sẵn sàng/hiệu suất/OEE (chưa có chất lượng), xuất CSV. Một leader có thể phụ trách nhiều chuyền. Công nhân có thể **đổi người giữa ca**.
 * Cài đặt của leader bảo vệ bằng mật khẩu (scrypt, bắt buộc đổi mật khẩu mặc định, khóa sau 5 lần sai).
 * Nguồn tín hiệu: **GPIO** (gpiozero + lgpio), **USB** (evdev, grab độc quyền), giả lập. Đổi phần cứng bằng file cấu hình, không sửa code.
 
@@ -27,13 +28,21 @@ py -3.14 -m venv .venv
 ```
 Mở http://127.0.0.1:8000. Chế độ thử nghiệm có công nhân ngẫu nhiên mô phỏng nhiễu, kẹt, chờ, đổi mã. Mật khẩu leader lần đầu: `admin` (bắt buộc đổi).
 
+Thử **cả dây chuyền** (hub + 3 trạm là 3 tiến trình, tự ghép, tự chạy):
+
+```
+.venv\Scripts\python tools\line_demo.py --keep
+```
+Hub ở http://127.0.0.1:8800 → Cài đặt → Dây chuyền → "Mở quản lý dây chuyền" (`admin` / `hub-admin-demo-1`).
+
 ## Trên Raspberry Pi
 
 ```
 deploy\deploy_to_pi.bat host pi@<địa-chỉ>    :: một lần
 deploy\deploy_to_pi.bat key                  :: một lần
 deploy\deploy_to_pi.bat setup                :: chép mã, tạo venv, cài gói
-deploy\deploy_to_pi.bat verify all           :: kiểm thử GPIO, evdev, cả ứng dụng, hiệu năng
+deploy\deploy_to_pi.bat verify all           :: kiểm thử GPIO, evdev, cả ứng dụng, hiệu năng, dây chuyền
+deploy\deploy_to_pi.bat verify line          :: chỉ phần dây chuyền (hub + 3 trạm trên Pi)
 ```
 Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md). Kết quả đã kiểm thử trên Pi 400 thật: [docs/PI_TEST_REPORT.md](docs/PI_TEST_REPORT.md).
 
@@ -47,6 +56,6 @@ Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.m
 | [docs/REPORT.md](docs/REPORT.md) | báo cáo kết quả và ảnh chụp màn hình |
 | [docs/PI_TEST_REPORT.md](docs/PI_TEST_REPORT.md) | kiểm thử trên Raspberry Pi thật |
 | [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md) | cài đặt, cấu hình, xử lý sự cố trên Pi |
-| [docs/DE_XUAT_DAY_CHUYEN.md](docs/DE_XUAT_DAY_CHUYEN.md) | đề xuất: cài đặt chung và thu thập dữ liệu cho cả dây chuyền (thảo luận) |
+| [docs/DE_XUAT_DAY_CHUYEN.md](docs/DE_XUAT_DAY_CHUYEN.md) | thiết kế cài đặt chung và thu thập dữ liệu cho cả dây chuyền (đã triển khai ở v0.2.0, kèm trả lời của chủ sở hữu) |
 | [CLAUDE.md](CLAUDE.md) | hướng dẫn cho Claude Code khi làm việc với repo |
 | [CHANGELOG.md](CHANGELOG.md) | lịch sử thay đổi |

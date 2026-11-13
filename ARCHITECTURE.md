@@ -1,6 +1,6 @@
 # Giám sát Tact Time — Kiến trúc
 
-Trạng thái: **v0.1.0**. Chạy và kiểm thử trên PC bằng đồng hồ giả **và trên Raspberry Pi 400 thật** (117 test đạt trên Python 3.11, GPIO/evdev thật, e2e 29/29: xem `docs/PI_TEST_REPORT.md`). Báo cáo: `docs/REPORT.md`. Triển khai Pi: `docs/DEPLOY_PI.md`. Đề xuất cài đặt chung/thu thập cho cả dây chuyền (chỉ thảo luận): `docs/DE_XUAT_DAY_CHUYEN.md`.
+Trạng thái: **v0.2.0**. Chạy và kiểm thử trên PC bằng đồng hồ giả **và trên Raspberry Pi 400 thật** (135 test đạt trên Python 3.11, GPIO/evdev thật, e2e 29/29, dây chuyền 3 tiến trình 15/15: xem `docs/PI_TEST_REPORT.md`). Báo cáo: `docs/REPORT.md`. Triển khai Pi: `docs/DEPLOY_PI.md`. Thiết kế dây chuyền/hub và các câu trả lời của chủ sở hữu: `docs/DE_XUAT_DAY_CHUYEN.md` (mục 5b dưới đây).
 Quy ước: giao diện tiếng Việt; code, tên biến, comment tiếng Anh; tài liệu tiếng Việt.
 
 ## 1. Cấu trúc thư mục
@@ -8,10 +8,10 @@ Quy ước: giao diện tiếng Việt; code, tên biến, comment tiếng Anh; 
 ```
 TACK_CONTROL/
   ARCHITECTURE.md  CLAUDE.md  pyproject.toml
-  config/    config.example.yaml (mọi tham số có mặc định + chú thích)  demo.yaml  messages.json (câu khích lệ)
+  config/    config.example.yaml (mọi tham số có mặc định + chú thích)  demo.yaml  demo_line.yaml (dây chuyền thử)  messages.json
   deploy/    tactmon.service  tactmon-window.desktop  install_pi.sh (cài thật, /opt)
              deploy_to_pi.bat + takt.sh (Windows -> Pi: chép mã, setup, test, verify, mở cửa sổ trên màn hình Pi)
-  tools/     pi_verify.py (kiểm thử trên Pi thật: env, gpio, evdev, e2e, perf)
+  tools/     pi_verify.py (kiểm thử trên Pi thật: env, gpio, evdev, e2e, perf, line)  line_demo.py (hub + N trạm là các tiến trình riêng)
   docs/      DEPLOY_PI.md  PI_TEST_REPORT.md  REPORT.md  DE_XUAT_DAY_CHUYEN.md  screenshots/  pi_test/
   scripts/   demo_phase1.py  screenshots.py (chụp ảnh từ app thật, dùng DB tạm)
   src/tactmon/
@@ -24,14 +24,16 @@ TACK_CONTROL/
       models.py           #   record phát ra, PositionSnapshot, lỗi có mã
       position.py shift.py#   máy trạng thái IDLE/RUNNING/HOLD + công thức
       summary.py          #   tổng kết ca TÍNH LẠI từ log
+      line_report.py      #   báo cáo cả dây chuyền từ các dòng các trạm đã đẩy (điểm nghẽn, WIP, Pareto, OEE)
       encourage.py        #   chọn câu khích lệ theo luật
-    storage/              # sqlite3 thuần; schema.py = migration tiến (hiện v2)
+    storage/              # sqlite3 thuần; schema.py = migration tiến (hiện v4); hộp thư đi sync_log
     signals/              # base, simulated, gpio (gpiozero+lgpio), evdev_source
-    service/              # controller (khóa, giao dịch, phục hồi, tunables), auth (scrypt), export (CSV)
-    web/                  # app.py (FastAPI + WebSocket) + static/ (index.html style.css app.js chart.js sound.js strings.vi.js)
+    service/              # controller (khóa, giao dịch, phục hồi, tunables, đổi công nhân, trạng thái chuyền), auth (scrypt), export (CSV), sync (LineSync: ghép/đẩy/kéo cấu hình)
+    hub/                  # chỉ khi trạm này là hub: store (bảng hub_*), auth (tài khoản leader), service (báo cáo), api (/api/v1/hub)
+    web/                  # app.py (FastAPI + WebSocket) + static/ (index.html style.css app.js hub.js chart.js sound.js strings.vi.js)
     devsim.py             # công nhân ngẫu nhiên (chỉ dev/demo)
     launcher.py window_client.py __main__.py
-  tests/                  # pytest, đồng hồ giả (105 test, ~25 s)
+  tests/                  # pytest, đồng hồ giả (135 test, ~27 s; test_hub.py dựng nhiều trạm + hub trong một tiến trình)
 ```
 
 Phụ thuộc một chiều: `core` ← `storage`, `signals` ← `service` ← `web`. `core` không import lớp ngoài.
@@ -62,7 +64,7 @@ Phụ thuộc một chiều: `core` ← `storage`, `signals` ← `service` ← `
 * Giờ nghỉ theo múi giờ cấu hình, bắt đầu bao gồm / kết thúc không bao gồm; khoảng chồng/giáp nhau được gộp. Hỗ trợ qua nửa đêm.
 * Pi không có RTC: số lượng/tact vẫn đúng (monotonic); mốc giờ nghỉ và dấu thời gian phụ thuộc NTP. Khi khởi động, nếu giờ hiện tại < lần cuối thấy hoạt động thì cờ `clock_behind` hiện cảnh báo (mục 6, `DEPLOY_PI.md` mục 5).
 
-## 4. Mô hình dữ liệu (SQLite, schema v3)
+## 4. Mô hình dữ liệu (SQLite, schema v4)
 
 | Bảng | Nội dung |
 |---|---|
@@ -75,7 +77,12 @@ Phụ thuộc một chiều: `core` ← `storage`, `signals` ← `service` ← `
 | `checkpoints` | trạng thái cộng dồn ca đang mở + `saved_utc` |
 | `workers` | danh sách công nhân **theo vị trí** (mã số + họ tên), leader thêm từng người |
 | `shift_workers` | ai làm ở vị trí nào trong ca (bản chụp tên lúc đó) |
-| `settings`, `meta` | tunables do leader sửa (JSON); băm mật khẩu |
+| `settings`, `meta` | tunables do leader sửa (JSON); băm mật khẩu; thông tin ghép chuyền (`hub_url`, `hub_token`, `hub_config_version`) |
+| `worker_changes` | đổi công nhân giữa ca (vị trí, từ ai, sang ai, lúc nào) |
+| `sync_log` | hộp thư đi: bản chụp JSON từng dòng đã đổi, chờ hub xác nhận (chỉ khi đã ghép) |
+| `hub_lines`, `hub_stations`, `hub_pairing`, `hub_rows`, `hub_users`, `hub_user_lines` | chỉ dùng ở trạm kiêm hub: dây chuyền + cấu hình (`config_version`), trạm đã ghép, mã ghép, dữ liệu các trạm đẩy lên, tài khoản và phạm vi chuyền |
+
+Các bảng danh mục (`products`, `shift_profiles`, `workers`) có cột `source` (`local`/`line`): dòng `line` do hub phân phối và bị khóa ở trạm.
 
 **Lý lịch sản xuất (schema v3):** mỗi dòng `events` (và `runs`, `holds`) mang đủ `line_name`, `station_name`, `position_name`, `worker_code`, `worker_name`, `product_code`, `product_name` (phi chuẩn hóa có chủ đích: bộ thu thập đọc theo `seq` không cần join; sửa danh sách công nhân/tên sau này **không** ghi lại lịch sử). `shifts` giữ `line_name`/`station_name` lúc mở ca. CSV, tổng kết và API `events` đều có các trường này. Ca đang chạy giữ ngữ cảnh của chính nó; đổi tên dây chuyền/trạm giữa ca chỉ có hiệu lực từ ca sau.
 
@@ -117,10 +124,25 @@ Tên sản phẩm, tact mục tiêu, số lượng mục tiêu, số lượng th
 ### Dây chuyền, trạm, công nhân (leader)
 * `line_name`, `station_name` (cài đặt của leader, mặc định từ YAML) hiện trên thanh trên cùng và ghi vào mọi dữ liệu.
 * Công nhân: leader thêm **từng người một** (mã số + họ tên) cho từng vị trí (Cài đặt → Công nhân). Hộp thoại **Bắt đầu ca** buộc mỗi vị trí chọn tên người làm; backend từ chối ca nếu thiếu (`worker_required`) hoặc chọn người ngoài danh sách (`unknown_worker`). Khóa `require_worker: false` chỉ để dev/test.
-* Mỗi vị trí gắn một công nhân cho cả ca (đổi người giữa ca: xem `docs/DE_XUAT_DAY_CHUYEN.md` mục 6).
+* Mỗi vị trí gắn một công nhân tại một thời điểm; **đổi người giữa ca** bằng nút công nhân (ghi `worker_changes`, mục 5b).
 
 ### Đổi sản phẩm từng vị trí
 Các vị trí **độc lập hoàn toàn**: mỗi vị trí có Start/Dừng/Chờ và bộ đếm riêng, nên các trạm đổi sản phẩm vào những thời điểm khác nhau mà không ảnh hưởng nhau (test `test_stations_change_product_at_different_times`, và e2e trên Pi). Nút **Đổi sản phẩm** = Dừng (xác nhận) rồi chọn sản phẩm mới; thời gian giữa hai việc là đổi mã, ghi riêng và không tính vào mục tiêu. Hộp chọn đánh dấu "Vừa chạy"; vị trí đang đổi mã hiện nút "Start sản phẩm mới".
+
+## 5b. Dây chuyền, hub và thu thập dữ liệu (v0.2.0)
+
+Quyết định của chủ sở hữu (trả lời 7 câu hỏi trong `docs/DE_XUAT_DAY_CHUYEN.md`): một leader có thể quản lý **nhiều** dây chuyền; chuyền nối tiếp có **một tact chung** ở mọi trạm; **hub là một trong các trạm**; chưa cần andon, NG/làm lại, lệnh sản xuất; công nhân **có thể đổi trạm/giao ca giữa chừng**.
+
+**Hub = một trạm bật `hub.enabled` (`--hub`)**: cùng tiến trình, cùng file SQLite, thêm các bảng `hub_*` (schema v4) và router `/api/v1/hub/*` (`src/tactmon/hub/`: `store.py` dữ liệu, `auth.py` tài khoản, `service.py` dựng báo cáo, `api.py` REST). Các trạm khác chỉ cần địa chỉ hub trong LAN. Hub tắt thì chỉ mất báo cáo chung và đồng bộ cấu hình; mọi trạm vẫn đếm bình thường.
+
+* **Ghép trạm**: leader hub tạo mã dùng một lần (15 phút) cho một vị trí thứ tự của một dây chuyền; ở trạm nhập địa chỉ hub + mã (Cài đặt → Dây chuyền) và nhận một token riêng (hub chỉ lưu sha256). Hủy ghép ở hai phía.
+* **Cài đặt chung của chuyền** (khai báo ở hub bằng tài khoản leader): tên dây chuyền, danh mục sản phẩm + tact, profile ca + giờ nghỉ, danh sách công nhân (phạm vi `*` = dùng ở mọi vị trí), nguyên nhân chờ, ngưỡng cảnh báo, sàn/trần cycle. Kiểu **flow** (nối tiếp, một sản phẩm hiện hành và một takt cho cả chuyền, trạm nhận thông báo và Start chọn sẵn sản phẩm) hoặc **independent**. Mỗi lần sửa tăng `config_version`; trạm kéo cấu hình khi phản hồi đẩy dữ liệu báo phiên bản mới. Ở trạm đã ghép các khóa do chuyền quản lý bị **khóa** (`ManagedByLine` → HTTP 409, giao diện chỉ xem, nhãn nguồn "chuyền"); mất kết nối hub thì trạm chạy tiếp bằng bản cấu hình đã lưu.
+* **Thu thập (hộp thư đi)**: khi đã ghép, mỗi bản ghi mới/đổi (`events`, `runs`, `holds`, `gaps`, `shifts`, `shift_workers`, `worker_changes`) được ghi kèm một bản chụp JSON vào `sync_log` **trong cùng transaction** với bản ghi gốc. Mỗi `hub.sync_interval_s` (mặc định 5 s) trạm đẩy cả lô tới `/hub/ingest`; hub upsert theo `(station_id, bảng, khóa)` và trả `ack_seq`, trạm xóa tới mốc đó. Hub chết/mạng đứt: hàng đợi dồn lại, thử lại; không mất và không trùng dữ liệu. Mỗi lần đẩy kèm **trạng thái sống** (vị trí, công nhân, số lượng, bộ cộng dồn hoạt động/dừng của ca đang mở), vì một run chưa đóng chưa có `effective_s` trong log; hub dùng các số này cho ca đang chạy, ca đã đóng tính lại từ các dòng như thường.
+* **Đổi công nhân giữa ca** (`POST /positions/{id}/worker`, không cần mật khẩu): ghi `worker_changes`; từ đó mọi `events`/`runs`/`holds` mang công nhân của thời điểm đó, dữ liệu cũ không bị ghi lại. Báo cáo công nhân tính theo từng đoạn người làm.
+* **Tài khoản hub**: `admin` (mặc định `admin`, bắt buộc đổi) và **leader** gắn với một hay nhiều dây chuyền; scrypt, sai 5 lần khóa 30 s, hết hạn 120 s, token `X-Hub-Token`; leader chỉ thấy/sửa chuyền được phân.
+* **Báo cáo dây chuyền** (`core/line_report.py`, thuần): sản lượng chuyền nối tiếp = sản lượng **trạm cuối**; takt chung; **điểm nghẽn** = trạm có chu kỳ trạm / takt cao nhất; tồn giữa chuyền (WIP) theo thời gian = (đã qua trạm trước) − (đã qua trạm sau), tính từ các sự kiện đếm; Pareto nguyên nhân dừng toàn chuyền; thời gian đổi mã theo cặp sản phẩm; công nhân (dùng để huấn luyện/cân bằng, không xếp hạng); sẵn sàng × hiệu suất = **OEE chưa tính chất lượng** (không có NG). Xuất CSV: `/hub/lines/{id}/report.csv`.
+* **Đồng thời**: hub dùng **kết nối SQLite riêng + khóa** (kết nối chung với luồng điều khiển của trạm làm hỏng con trỏ đọc khi COMMIT chồng nhau; lỗi này chỉ lộ ở kiểm thử đa tiến trình, có test hồi quy `test_hub_store_is_safe_against_the_stations_own_threads`).
+* **Giao diện**: ở trạm: nút công nhân (đổi người), biểu ngữ dây chuyền/hub, tab Cài đặt → Dây chuyền, mục bị khóa chỉ xem; ở hub: "Quản lý dây chuyền" (đăng nhập leader): Tổng quan, Cấu hình chuyền, Trạm (mã ghép), Báo cáo, Tài khoản (ảnh 31–40 trong `docs/screenshots/`).
 
 ## 6. Phục hồi mất điện
 
@@ -155,7 +177,7 @@ Mỗi thao tác ghi record **và** checkpoint trong **một transaction**; `hear
 
 ## 10. API v1 (cho trạm tập trung)
 
-`/api/v1/...` (thêm `GET workers`, `POST/DELETE admin/workers`, `POST window/mode`), giờ ISO-8601 UTC, có `station_id`: `GET state | config | products | profiles | positions/{id}/chart | shifts/{id}/summary | events?after_seq=N`, `POST shift/start|end`, `recovery/resume|discard`, `positions/{id}/start|stop|hold/start|hold/end`, `window/pin|client`; WebSocket `/ws`. `events` đọc theo con trỏ `seq` đã có (chưa có bộ thu thập). `/api/dev/*` chỉ khi `dev_mode`.
+`/api/v1/...` (thêm `GET workers`, `POST/DELETE admin/workers`, `POST window/mode`), giờ ISO-8601 UTC, có `station_id`: `GET state | config | products | profiles | positions/{id}/chart | shifts/{id}/summary | events?after_seq=N`, `POST shift/start|end`, `recovery/resume|discard`, `positions/{id}/start|stop|hold/start|hold/end`, `window/pin|client`; WebSocket `/ws`. `events` đọc theo con trỏ `seq`. Thêm ở v0.2.0: `GET line/status`, `POST positions/{id}/worker`, `POST admin/line/pair|unpair`; ở hub (`/api/v1/hub/`): `pair`, `ingest`, `config` (cho trạm, header `X-Station-Id`/`X-Station-Token`) và `login`, `logout`, `password`, `me`, `users`, `lines`, `lines/{id}`, `lines/{id}/config`, `lines/{id}/pairing`, `stations/{id}`, `lines/{id}/report(.csv)` (cho leader, header `X-Hub-Token`). `/api/dev/*` chỉ khi `dev_mode`.
 
 ## 11. Quyết định thay bạn (trước đây là "câu hỏi mở") và giới hạn
 
@@ -172,11 +194,12 @@ Bạn cho phép tôi tự chọn; các lựa chọn dưới đây có thể đ�
 10. "Tổng thời gian trễ" = Σ phần vượt tact của các cycle + phần vượt của chu kỳ dở bị bỏ khi Dừng/hết ca.
 11. Bàn phím giả lập 1/2 bắt ở **trình duyệt** → `POST /api/dev/signal`.
 12. Giao diện chỉ tiếng Việt (theo yêu cầu); chưa làm chế độ tối.
-13. Mỗi vị trí gắn **một** công nhân cho cả ca; danh sách công nhân là **theo vị trí** (cùng một người có thể có mặt ở nhiều vị trí bằng cách thêm ở từng vị trí).
+13. Danh sách công nhân là **theo vị trí** ở trạm độc lập (cùng một người ở nhiều vị trí: thêm ở từng vị trí); công nhân do chuyền phân phối dùng được ở mọi vị trí. Đổi người giữa ca không cần mật khẩu (ai cũng bấm được tại trạm; đã ghi lại thời điểm).
 14. "Tên trạm" là tên hiển thị của Pi; `station_id` vẫn là mã kỹ thuật ổn định cho bộ thu thập trung tâm. Một trạm có 1–2 vị trí.
 15. Compact luôn là mặc định khi mở app và **không** được nhớ qua lần mở sau (theo yêu cầu "mặc định khi mở app").
+16. Dây chuyền (v0.2.0): hub là một trạm; sản lượng chuyền nối tiếp = trạm cuối; cấu hình do chuyền quản lý khóa ở trạm đã ghép; hub chỉ phục vụ LAN (không TLS; token ngẫu nhiên, mật khẩu scrypt); OEE **không có chất lượng** vì chưa đếm NG; không có andon và lệnh sản xuất (theo trả lời của chủ sở hữu).
 
-Đã kiểm chứng trên Pi 400 (xem `docs/PI_TEST_REPORT.md`): Python 3.11, cạnh xuống GPIO thật qua lgpio, evdev + uinput + grab độc quyền, cả ứng dụng qua HTTP, hiệu năng, giao diện trên màn hình thật. **Chưa kiểm chứng**: pywebview/wmctrl (cần X11 và gói WebKit), WebAudio ra loa, cảm biến/cáp thật trong nhà máy, tự chạy sau khi khởi động lại Pi.
+Đã kiểm chứng trên Pi 400 (xem `docs/PI_TEST_REPORT.md`): Python 3.11, cạnh xuống GPIO thật qua lgpio, evdev + uinput + grab độc quyền, cả ứng dụng qua HTTP, hiệu năng, giao diện trên màn hình thật, **dây chuyền 3 trạm là 3 tiến trình trên một Pi** (ghép, khóa cài đặt, tắt/bật hub, báo cáo, đổi công nhân). Dây chuyền thật gồm nhiều Pi nối LAN **chưa thử** (mới thử trên localhost). **Chưa kiểm chứng**: pywebview/wmctrl (cần X11 và gói WebKit), WebAudio ra loa, cảm biến/cáp thật trong nhà máy, tự chạy sau khi khởi động lại Pi.
 
 ## 12. Chạy và kiểm thử
 
@@ -185,6 +208,7 @@ py -3.14 -m venv .venv && .venv\Scripts\python -m pip install -e .[web,dev]
 .venv\Scripts\python -m pytest -q                       # ~25 s, không cần phần cứng
 .venv\Scripts\python -m tactmon --config config/demo.yaml --db data/demo.db --sim-speed 30 --sim-start 11:44 --random-sim
 .venv\Scripts\python scripts\screenshots.py             # chụp lại docs/screenshots
-deploy\deploy_to_pi.bat setup | test | verify all     # trên Raspberry Pi thật (xem docs/PI_TEST_REPORT.md)
+.venv\Scripts\python tools\line_demo.py --keep           # hub + 3 trạm, mỗi trạm một tiến trình (http://127.0.0.1:8800, admin / hub-admin-demo-1)
+deploy\deploy_to_pi.bat setup | test | verify all | verify line   # trên Raspberry Pi thật (xem docs/PI_TEST_REPORT.md)
 ```
-Test bắt buộc theo đề: giờ nghỉ qua nửa đêm, đổi sản phẩm giữa ca, tín hiệu khi nghỉ/chưa Start, tín hiệu trễ, chống nhiễu, phục hồi sau khởi động lại; thêm: nhiễu/sàn/trần, chờ, mật khẩu/khóa/hết hạn, API, phục hồi giữa lúc chờ, ca ngẫu nhiên 8 giờ (số liệu màn hình = số tính lại từ log).
+Test bắt buộc theo đề: giờ nghỉ qua nửa đêm, đổi sản phẩm giữa ca, tín hiệu khi nghỉ/chưa Start, tín hiệu trễ, chống nhiễu, phục hồi sau khởi động lại; thêm: nhiễu/sàn/trần, chờ, mật khẩu/khóa/hết hạn, API, phục hồi giữa lúc chờ, ca ngẫu nhiên 8 giờ (số liệu màn hình = số tính lại từ log); dây chuyền: ghép/khóa/quyền, hộp thư đi (hub tắt rồi bật), chế độ flow vs independent, báo cáo khi ca còn mở khớp số của trạm, đổi công nhân, an toàn luồng.

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Tact-time monitor for production stations, running on a Raspberry Pi 400 (Pi OS Bookworm 64-bit), developed and tested on a Windows PC first. One Pi manages 1..N "positions"; each completion signal (GPIO / USB button / simulated) is counted against a target tact. UI text is **Vietnamese**; code, identifiers and comments are **English**. Design, decisions and the assumptions made on the owner's behalf: `ARCHITECTURE.md` (Vietnamese) — read it before changing behaviour. Pi deployment: `docs/DEPLOY_PI.md`. Latest result report: `docs/REPORT.md`.
+Tact-time monitor for production stations, running on a Raspberry Pi 400 (Pi OS Bookworm 64-bit), developed and tested on a Windows PC first. One Pi manages 1..N "positions"; each completion signal (GPIO / USB button / simulated) is counted against a target tact. UI text is **Vietnamese**; code, identifiers and comments are **English**. Design, decisions and the assumptions made on the owner's behalf: `ARCHITECTURE.md` (Vietnamese; section 5b = line/hub) — read it before changing behaviour. Pi deployment: `docs/DEPLOY_PI.md`. Latest result report: `docs/REPORT.md`.
 
 ## Commands
 
@@ -18,12 +18,14 @@ py -3.14 -m venv .venv
 .venv\Scripts\python -m tactmon --config config/demo.yaml --db data/demo.db --sim-speed 30 --sim-start 11:44 --random-sim   # live demo on :8000 (dev mode, random worker, fast clock)
 .venv\Scripts\python scripts\simulate_shift.py --seed 7             # virtual 8 h shift through the whole stack, prints a report
 .venv\Scripts\python scripts\screenshots.py                         # re-shoot docs/screenshots (Edge via Playwright, temp DB)
-deploy\deploy_to_pi.bat setup | test | verify all | verify ui      # real Raspberry Pi over SSH (target in deploy/pi_target.ini, not committed)
+.venv\Scripts\python tools\line_demo.py --keep                   # hub + 3 stations as separate processes on :8800.. (admin / hub-admin-demo-1)
+.venv\Scripts\python tools\pi_verify.py line                      # the same line as a pass/fail check (also runs on a PC)
+deploy\deploy_to_pi.bat setup | test | verify all | verify line | verify ui   # real Raspberry Pi over SSH (target in deploy/pi_target.ini, not committed)
 ```
 
 ## Architecture (the part that needs several files to see)
 
-Dependency direction is one-way: `core` ← `storage`, `signals` ← `service` ← `web`. `src/tactmon/core/` is pure (no I/O, no threads, no DB, no UI) and must stay that way.
+Dependency direction is one-way: `core` ← `storage`, `signals` ← `service`, `hub` ← `web`. `src/tactmon/core/` is pure (no I/O, no threads, no DB, no UI) and must stay that way.
 
 * **Time model** (`core/clock.py`, `core/breaks.py`): everything is an `Instant(mono, utc)`. Durations come from the monotonic clock; wall-clock UTC only locates a span on the day timeline (which break windows apply) and is stamped on records. `BreakSchedule.effective_seconds` = monotonic span minus overlap with break windows (local time-of-day, may cross midnight, adjacent windows merge). Tests inject `FakeClock`; never call `time`/`datetime.now` inside `core`. `ScaledClock` is dev-only (demo).
 * **Engine** (`core/position.py`, `core/shift.py`): `PositionEngine` state machine IDLE / RUNNING / HOLD. Every public call first runs `_accrue(now)`, adding *effective* seconds in small increments to exactly one bucket (running, hold, or the changeover/idle gap), so results do not depend on tick frequency. Only running time raises the cumulative target `floor(Σ run_effective / run_target_tact)`. Mutating methods do not touch the DB: they **return records** (`CycleRecord`, `RunOpened/Closed`, `HoldOpened/Closed`, `GapClosed`) that the service layer persists.
@@ -35,6 +37,7 @@ Dependency direction is one-way: `core` ← `storage`, `signals` ← `service` �
 
 * **Traceability** (schema v3): the controller keeps a per-shift context (line, station, worker per position) and `Repository.apply(records, ctx)` copies it onto every `events`/`runs`/`holds` row, so the central collector needs no joins and roster/name edits never rewrite history. Shifts cannot start without a worker per position (`require_worker`, default true; tests set it false).
 * **UI modes**: `body[data-ui="compact"|"full"]` (default compact, only on the operating screen; dialogs are always full). The browser reports the mode to `/api/v1/window/mode` and the window client resizes the window. Tile labels have a full and a short variant (`labelShort`).
+* **Line / hub** (schema v4; design in ARCHITECTURE.md 5b): the hub is just a station with `hub.enabled` (`--hub`): same process and SQLite file, extra `hub_*` tables, `src/tactmon/hub/` (`store` data, `auth` leader accounts, `service` report assembly, `api` routes under `/api/v1/hub`). A paired station (`service/sync.py` `LineSync`) queues a JSON snapshot of every row it writes into `sync_log` **inside the same transaction** (`Repository.apply` → `_log`), pushes batches to `/hub/ingest`, and deletes up to the hub's `ack_seq`; the reply carries `config_version` and the station pulls line config (`apply_line_config`). Keys the line manages (`LINE_MANAGED`, rows with `source='line'`) are locked at a paired station (`ManagedByLine` → 409); a station always keeps working offline on its cached config. Each push also carries live accumulators (`status_for_hub`) because an open run has no `effective_s` in the log yet: the hub uses them for the open shift and `build_shift_summary` for closed ones. `core/line_report.py` is pure. The hub uses its **own SQLite connection + lock** (`_HubDb`); never route hub code through `repo._db` (shared-connection races corrupted reads). Worker hand-over = `worker_changes` + the worker stamped on each later row. Not built on purpose: andon, NG/rework, production orders.
 * **Pi testing** (`deploy/deploy_to_pi.bat`, `deploy/takt.sh`, `tools/pi_verify.py`): the Pi is SHARED with S-DESK (own folder, venv, port 8100). Always `cd` into the project before running python on the Pi (`~/socket.py` shadows the stdlib from the home folder); venv uses `--system-site-packages` (apt's lgpio/evdev) so `websockets>=13` must be a declared dependency.
 
 ## Conventions

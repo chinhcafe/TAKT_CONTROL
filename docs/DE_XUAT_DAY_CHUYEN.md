@@ -101,7 +101,21 @@ Lộ trình gợi ý: **(1)** xuất/nhập hồ sơ chuyền; **(2)** hub: kéo
 * Công nhân đổi trạm giữa ca: hiện mỗi vị trí gắn một công nhân cho cả ca. Nếu thực tế có đổi người giữa ca (giao ca ở giờ nghỉ), cần thêm thao tác "đổi công nhân" ghi thành sự kiện.
 * Bảo mật: chỉ trong LAN, khóa ký theo trạm, nhật ký thay đổi cấu hình (ai, lúc nào, giá trị cũ/mới).
 
-## 7. Câu hỏi cần bạn quyết
+## 7. Câu hỏi đã được quyết (2026-11-13) và kết quả triển khai
+
+**Trạng thái: đã triển khai ở v0.2.0** (chi tiết kỹ thuật: ARCHITECTURE.md mục 5b; kiểm thử: `tests/test_hub.py`, `pi_verify.py line`). Các mục 1–6 ở trên là bản đề xuất ban đầu; phần triển khai thực tế khác ở chỗ: hub là một trạm (không có `--role hub` riêng), chưa có andon/NG/lệnh sản xuất, đổi công nhân giữa ca đã làm, đẩy dữ liệu bằng hộp thư đi `sync_log` thay vì đọc theo `seq` của từng bảng.
+
+| # | Câu hỏi | Trả lời của chủ sở hữu | Hệ quả trong thiết kế |
+|---|---|---|---|
+| 1 | Một leader phụ trách một hay nhiều chuyền? | Có thể nhiều chuyền | tài khoản leader gắn danh sách chuyền (mức 3 cần thiết) |
+| 2 | Chuyền nối tiếp: tact giống nhau hay riêng từng trạm? | Giống nhau | một tact/sản phẩm hiện hành cho cả chuyền; điểm nghẽn = chu kỳ trạm / takt |
+| 3 | Hub đặt ở đâu? | Một trong các trạm | hub là trạm bật `hub.enabled`, cùng tiến trình/SQLite |
+| 4 | Cần andon trên TV? | Chưa cần | không làm |
+| 5 | Cần đếm NG/làm lại? | Không | OEE không có chất lượng |
+| 6 | Công nhân đổi trạm/giao ca giữa chừng? | Có thể phát sinh | thao tác "đổi công nhân" ghi `worker_changes` |
+| 7 | Cần lệnh sản xuất? | Không | mục tiêu vẫn lấy từ tact × thời gian hoạt động |
+
+Câu hỏi gốc (giữ để đối chiếu):
 
 1. Một leader phụ trách **đúng một chuyền** hay nhiều chuyền? (quyết mức 3 có cần không)
 2. Chuyền nối tiếp: tact **giống hệt nhau** ở mọi trạm (một takt chung) hay mỗi trạm có thời gian trạm riêng nhưng đều ≤ takt? (ảnh hưởng cách đo "đạt tact" của từng trạm)

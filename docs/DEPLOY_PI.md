@@ -57,6 +57,25 @@ Sau khi sửa: `sudo systemctl restart tactmon`. Xem nhật ký: `journalctl -u 
 
 Các giá trị quản lý chỉnh trên giao diện (Cài đặt) được lưu trong cơ sở dữ liệu và **ghi đè** giá trị trong file.
 
+### 2b. Dây chuyền nhiều Pi (hub)
+
+Chọn **một trạm làm hub** (mặc định mọi trạm đều là trạm thường):
+
+```yaml
+host: 0.0.0.0          # hub phải nghe trên LAN để các trạm khác tới được (trạm thường để 127.0.0.1)
+hub:
+  enabled: true        # chỉ trạm kiêm hub; hoặc chạy với --hub
+  sync_interval_s: 5   # nhịp đẩy dữ liệu của trạm đã ghép
+```
+
+1. Trên hub: mở giao diện → Cài đặt → Dây chuyền → "Mở quản lý dây chuyền" → đăng nhập `admin`/`admin` và **đổi mật khẩu ngay** (bắt buộc). Tạo dây chuyền (mã, tên, kiểu nối tiếp/độc lập), khai báo cấu hình chung (sản phẩm + tact, ca + giờ nghỉ, công nhân…) ở tab Cấu hình chuyền.
+2. Tab **Trạm** → "Tạo mã ghép" (chọn thứ tự trạm): mã dùng một lần, hiệu lực 15 phút.
+3. Trên từng Pi (kể cả chính hub): Cài đặt → Dây chuyền → nhập địa chỉ hub (`http://<IP-hub>:8000`) và mã. Pi nhận cấu hình chuyền; các mục do chuyền quản lý chuyển sang chỉ xem.
+4. Hub tắt hoặc mạng đứt: trạm vẫn đếm bằng cấu hình đã lưu, dữ liệu xếp hàng trong `sync_log` và tự đẩy khi hub trở lại. **Sao lưu file SQLite của hub hằng ngày** (chứa dữ liệu cả chuyền).
+5. Tài khoản **leader** (một người nhiều chuyền được): tab Tài khoản ở hub.
+
+Mạng: chỉ dùng trong LAN nhà máy (HTTP, không TLS). `host: 0.0.0.0` mở **toàn bộ** giao diện của trạm hub ra LAN (các lệnh quản lý vẫn cần mật khẩu leader/hub): không nối hub ra Internet. Mở cổng 8000 của hub cho các trạm; đặt IP tĩnh/đặt chỗ DHCP cho hub. Hai trạm không cùng `station_id`. Thử nhanh không cần nhiều Pi: `tools/line_demo.py` (3 tiến trình trên một máy) hoặc `deploy\deploy_to_pi.bat verify line`.
+
 ## 3. Ghim cửa sổ lên trên (always-on-top) và Wayland
 
 Bookworm mặc định dùng **Wayland (labwc)**: ứng dụng không tự ghim được cửa sổ của chính nó. Để nút ghim hoạt động, chuyển Pi sang **X11**:
