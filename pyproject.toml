@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tactmon"
+version = "0.1.0"
+description = "Tact time monitor for production stations (Raspberry Pi)"
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Phase 2+: web backend
+# websockets is listed explicitly: on Raspberry Pi OS the venv (system-site-packages) would otherwise pick up
+# Debian's old python3-websockets, which uvicorn cannot use ("cannot import name ServerProtocol").
+web = ["fastapi>=0.110", "uvicorn>=0.29", "websockets>=13"]
+# Phase 5: Raspberry Pi only (prefer apt packages python3-lgpio / python3-evdev on the Pi)
+pi = ["gpiozero>=2.0", "lgpio", "evdev", "pywebview"]
+dev = ["pytest>=8", "tzdata", "httpx"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tactmon = ["web/static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

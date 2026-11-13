@@ -1,0 +1,65 @@
+{
+  "_comment": "Câu khích lệ cuối ca. Các mức được xét từ trên xuống: mức đầu tiên thỏa CẢ min_ratio (thực tế/mục tiêu) VÀ min_ok_pct (% sản phẩm đạt tact) sẽ được chọn, rồi lấy ngẫu nhiên 1 câu trong 'messages'. Mức cuối cùng phải có min bằng 0. Giọng văn tích cực; mức thấp thì động viên, không chê trách.",
+  "levels": [
+    {
+      "key": "excellent",
+      "min_ratio": 1.0,
+      "min_ok_pct": 80,
+      "messages": [
+        "Xuất sắc! Cả ca bạn giữ nhịp rất đều và đạt kế hoạch. Cảm ơn sự tập trung của bạn!",
+        "Tuyệt vời! Ca hôm nay đạt mục tiêu với nhịp làm việc rất ổn định.",
+        "Làm tốt lắm! Sản lượng đạt kế hoạch cùng nhịp thao tác đẹp, hãy tự hào về ca làm việc này.",
+        "Quá đỉnh! Mục tiêu hoàn thành, nhịp đều tay. Chúc bạn nghỉ ngơi thật tốt.",
+        "Một ca làm việc mẫu mực! Cảm ơn bạn đã góp phần giữ vững tiến độ của cả chuyền."
+      ]
+    },
+    {
+      "key": "good",
+      "min_ratio": 0.95,
+      "min_ok_pct": 60,
+      "messages": [
+        "Rất tốt! Bạn gần như đạt trọn mục tiêu của ca, thêm chút nữa là hoàn hảo.",
+        "Làm tốt lắm! Nhịp làm việc ổn định và mục tiêu đã rất gần.",
+        "Ca hôm nay khá chắc tay. Giữ phong độ này, ca sau sẽ còn tốt hơn.",
+        "Cảm ơn bạn đã nỗ lực! Sản lượng sát mục tiêu và nhịp thao tác khá đều.",
+        "Gần chạm đích rồi! Chỉ một chút tinh chỉnh nữa là vượt kế hoạch."
+      ]
+    },
+    {
+      "key": "fair",
+      "min_ratio": 0.85,
+      "min_ok_pct": 40,
+      "messages": [
+        "Ca hôm nay ổn. Có những lúc nhịp nhanh rất đẹp, hãy phát huy điều đó.",
+        "Bạn đã làm được phần lớn kế hoạch. Ca sau thử giữ nhịp đều hơn nhé!",
+        "Không tệ chút nào! Mỗi ca là một cơ hội để cải thiện, bạn đang đi đúng hướng.",
+        "Cố gắng đáng ghi nhận! Giảm bớt vài lần chậm nhịp là sẽ đạt mục tiêu.",
+        "Tiến độ khá tốt. Cảm ơn bạn đã kiên trì suốt ca."
+      ]
+    },
+    {
+      "key": "keep_going",
+      "min_ratio": 0.7,
+      "min_ok_pct": 0,
+      "messages": [
+        "Hôm nay có thể chưa thật suôn sẻ, nhưng bạn đã kiên trì làm việc. Ngày mai sẽ tốt hơn!",
+        "Mỗi ca đều có khó khăn riêng. Cảm ơn bạn đã không bỏ cuộc, cùng cố gắng tiếp nhé!",
+        "Đã có tiến bộ đáng kể. Hãy chia sẻ với tổ trưởng điều gì gây chậm để cùng tìm cách khắc phục.",
+        "Bạn đã làm việc chăm chỉ. Những ca khó như hôm nay cũng là lúc ta học được nhiều nhất.",
+        "Cố lên! Chỉ cần vài cải tiến nhỏ là nhịp làm việc sẽ khởi sắc."
+      ]
+    },
+    {
+      "key": "encourage",
+      "min_ratio": 0,
+      "min_ok_pct": 0,
+      "messages": [
+        "Ca hôm nay có nhiều thử thách, và bạn vẫn hoàn thành ca làm việc. Cảm ơn bạn rất nhiều!",
+        "Đừng nản lòng nhé. Có những ngày thiết bị và vật tư không thuận lợi, cả đội luôn ở bên bạn.",
+        "Ngày mai là một khởi đầu mới. Nghỉ ngơi thật tốt rồi cùng làm lại nào!",
+        "Điều quan trọng là bạn đã cố gắng. Hãy nói với quản lý nếu cần hỗ trợ để ca sau thuận lợi hơn.",
+        "Mỗi bước nhỏ đều có giá trị. Cảm ơn bạn đã gắn bó với ca làm việc hôm nay!"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,527 @@
+"""FastAPI application: REST API (versioned /api/v1), WebSocket push and the static UI.
+
+Rules:
+  * Workers need no password: select product, Start/Stop, hold, start/end shift.
+  * Everything under /api/v1/admin requires the X-Admin-Token header - verified here on the
+    server for every call (hiding buttons in the UI is not security).
+  * Errors are JSON {"error": <stable code>, "message": ...}; the UI maps codes to Vietnamese.
+  * /api/dev/* exists only when settings.dev_mode is true.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from datetime import time as dtime
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ..config import ConfigError, Settings
+from ..core.breaks import BreakWindow, parse_hhmm
+from ..core.models import (
+    HoldActive,
+    HoldReasonRequired,
+    InvalidProduct,
+    InvalidTransition,
+    NothingToUndo,
+    ProductSpec,
+    ShiftEnded,
+    ShiftProfile,
+    TactError,
+)
+from ..service.auth import AdminAuth, AuthError, InvalidPassword, Locked, PasswordChangeRequired, TokenInvalid, WeakPassword
+from ..service.controller import (
+    NoActiveShift,
+    NotFound,
+    RecoveryPending,
+    SettingsLocked,
+    ShiftAlreadyOpen,
+    StationController,
+    UnknownHoldReason,
+    UnknownWorker,
+    WorkerRequired,
+)
+
+log = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).parent / "static"
+
+_STATUS: dict[type, int] = {
+    TokenInvalid: 401,
+    InvalidPassword: 401,
+    PasswordChangeRequired: 403,
+    Locked: 429,
+    WeakPassword: 422,
+    NotFound: 404,
+    InvalidTransition: 409,
+    NothingToUndo: 409,
+    HoldActive: 409,
+    ShiftAlreadyOpen: 409,
+    NoActiveShift: 409,
+    RecoveryPending: 409,
+    SettingsLocked: 409,
+    ShiftEnded: 409,
+    InvalidProduct: 422,
+    UnknownHoldReason: 422,
+    HoldReasonRequired: 422,
+    WorkerRequired: 422,
+    UnknownWorker: 422,
+}
+
+
+class WindowBridge:
+    """Always-on-top handshake between the UI (pin button) and the desktop window client.
+
+    The backend runs headless as a system service and cannot touch the window. The window client
+    (pywebview / chromium + wmctrl) POSTs a heartbeat /api/v1/window/client {supported, on_top}
+    every ~1 s and receives the desired state in the reply. In a plain browser no client reports in,
+    so `supported` stays false and the UI explains why the pin button is disabled.
+    """
+
+    FRESH_S = 5.0
+
+    def __init__(self, clock: Any) -> None:
+        self._clock = clock
+        self.desired = False
+        self.mode = "compact"  # UI density the user chose; the window client resizes the window to fit
+        self.positions = 1
+        self._client_supported = False
+        self._seen = -1e9
+
+    def heartbeat(self, supported: bool, on_top: bool) -> dict:
+        self._client_supported = bool(supported)
+        self._seen = self._clock.now().mono
+        return {"desired": self.desired, "mode": self.mode, "positions": self.positions}
+
+    @property
+    def supported(self) -> bool:
+        return self._client_supported and (self._clock.now().mono - self._seen) <= self.FRESH_S
+
+
+# ---------------------------------------------------------------- bodies ----
+class StartShiftBody(BaseModel):
+    profile_id: int | None = None
+    workers: dict[str, str] = {}  # position id -> worker code picked from that position's roster
+
+
+class WorkerBody(BaseModel):
+    position_id: str = Field(min_length=1, max_length=16)
+    code: str = Field(min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=80)
+
+
+class StartPositionBody(BaseModel):
+    product_code: str
+
+
+class HoldEndBody(BaseModel):
+    reason: str = ""
+    note: str = ""
+
+
+class LoginBody(BaseModel):
+    password: str
+
+
+class PasswordBody(BaseModel):
+    old: str
+    new: str
+
+
+class ProductBody(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=80)
+    target_tact_s: float = Field(gt=0, le=36000)
+
+
+class ProfileBody(BaseModel):
+    id: int | None = None
+    name: str = Field(min_length=1, max_length=60)
+    start_time: str | None = None
+    end_time: str | None = None
+    breaks: list[list[str]] = []
+
+
+class ManualBody(BaseModel):
+    restart_cycle: bool = False
+
+
+class SignalBody(BaseModel):
+    channel: str
+
+
+class SimBody(BaseModel):
+    action: str  # start | stop
+
+
+class PinBody(BaseModel):
+    on_top: bool
+
+
+class WindowModeBody(BaseModel):
+    mode: str  # compact | full
+    positions: int = 1
+
+
+class WindowClientBody(BaseModel):
+    supported: bool
+    on_top: bool = False
+
+
+def _profile_dict(p: ShiftProfile) -> dict:
+    return {
+        "id": p.profile_id,
+        "name": p.name,
+        "start_time": p.start_time.strftime("%H:%M") if p.start_time else None,
+        "end_time": p.end_time.strftime("%H:%M") if p.end_time else None,
+        "breaks": [[w.start.strftime("%H:%M"), w.end.strftime("%H:%M")] for w in p.breaks],
+    }
+
+
+def _profile_from_body(b: ProfileBody) -> ShiftProfile:
+    breaks = tuple(BreakWindow(parse_hhmm(x[0]), parse_hhmm(x[1])) for x in b.breaks)
+    if len(breaks) > 3:
+        raise ValueError("at most 3 break windows per shift profile")
+    start: dtime | None = parse_hhmm(b.start_time) if b.start_time else None
+    end: dtime | None = parse_hhmm(b.end_time) if b.end_time else None
+    return ShiftProfile(b.name.strip(), breaks, start, end, b.id)
+
+
+class Hub:
+    """Fan-out of state snapshots to every connected WebSocket."""
+
+    def __init__(self, ctrl: StationController) -> None:
+        self.ctrl = ctrl
+        self.clients: set[WebSocket] = set()
+        self._wake = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def bind(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self.ctrl.subscribe(self._on_change)
+
+    def _on_change(self) -> None:  # called from any thread
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self._wake.set)
+
+    async def pump(self) -> None:
+        """Send a snapshot on every change and at least every 0.5 s (clocks keep moving)."""
+        while True:
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=0.5)
+            except asyncio.TimeoutError:
+                pass
+            self._wake.clear()
+            if self.clients:
+                msg = {"type": "state", "data": self.ctrl.snapshot()}
+                for ws in list(self.clients):
+                    try:
+                        await ws.send_json(msg)
+                    except Exception:
+                        self.clients.discard(ws)
+            await asyncio.sleep(0.1)  # coalesce bursts (e.g. noise chatter) to <= 10 msgs/s
+
+
+def create_app(
+    settings: Settings,
+    ctrl: StationController,
+    auth: AdminAuth,
+    source: Any = None,
+    sim: Any = None,
+    autostart_sim: bool = False,
+) -> FastAPI:
+    hub = Hub(ctrl)
+    window = WindowBridge(ctrl.clock)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        hub.bind(asyncio.get_running_loop())
+        tasks = [asyncio.create_task(hub.pump())]
+
+        async def beat() -> None:
+            while True:
+                await asyncio.sleep(settings.heartbeat_s)
+                try:
+                    ctrl.heartbeat()
+                except Exception:
+                    log.exception("heartbeat failed")
+
+        tasks.append(asyncio.create_task(beat()))
+        if source is not None:
+            source.start(ctrl.handle_signal)
+        if sim is not None and autostart_sim:
+            sim.start()
+        try:
+            yield
+        finally:
+            for t in tasks:
+                t.cancel()
+            if sim is not None:
+                sim.stop()
+            if source is not None:
+                source.stop()
+
+    app = FastAPI(title="Tact Monitor", version="0.2.0", lifespan=lifespan)
+
+    # ------------------------------------------------------------ errors ----
+    @app.exception_handler(TactError)
+    async def _tact_error(_: Request, exc: TactError) -> JSONResponse:
+        status = next((s for t, s in _STATUS.items() if isinstance(exc, t)), 400)
+        body: dict[str, Any] = {"error": exc.code, "message": str(exc)}
+        if isinstance(exc, InvalidPassword):
+            body["attempts_left"] = exc.attempts_left
+        if isinstance(exc, Locked):
+            body["retry_after_s"] = round(exc.retry_after_s, 1)
+        return JSONResponse(body, status_code=status)
+
+    @app.exception_handler(ConfigError)
+    async def _config_error(_: Request, exc: ConfigError) -> JSONResponse:
+        return JSONResponse({"error": "invalid_setting", "message": str(exc)}, status_code=422)
+
+    @app.exception_handler(KeyError)
+    async def _key_error(_: Request, exc: KeyError) -> JSONResponse:
+        return JSONResponse({"error": "not_found", "message": str(exc)}, status_code=404)
+
+    @app.exception_handler(ValueError)
+    async def _value_error(_: Request, exc: ValueError) -> JSONResponse:
+        return JSONResponse({"error": "invalid_value", "message": str(exc)}, status_code=422)
+
+    def admin(x_admin_token: str | None = Header(default=None)) -> str:
+        auth.check(x_admin_token)
+        return x_admin_token or ""
+
+    # ------------------------------------------------------- public (v1) ----
+    @app.get("/api/v1/config")
+    def get_config() -> dict:
+        cfg = ctrl.public_config()
+        cfg["suggested_profile_id"] = ctrl.suggest_profile_id()
+        cfg["pin_supported"] = window.supported
+        cfg["pinned"] = window.desired
+        cfg["admin_must_change"] = auth.must_change
+        return cfg
+
+    @app.get("/api/v1/state")
+    def get_state() -> dict:
+        return ctrl.snapshot()
+
+    @app.get("/api/v1/positions/{pid}/chart")
+    def get_chart(pid: str, limit: int | None = None) -> dict:
+        return ctrl.chart(pid, limit)
+
+    @app.get("/api/v1/products")
+    def get_products() -> list[dict]:
+        return [{"code": p.code, "name": p.name, "target_tact_s": p.target_tact_s} for p in ctrl.repo.list_products()]
+
+    @app.get("/api/v1/profiles")
+    def get_profiles() -> dict:
+        return {"profiles": [_profile_dict(p) for p in ctrl.repo.list_profiles()],
+                "suggested_id": ctrl.suggest_profile_id()}
+
+    @app.post("/api/v1/shift/start")
+    def shift_start(body: StartShiftBody) -> dict:
+        profile = ctrl.repo.get_profile(body.profile_id) if body.profile_id is not None else None
+        if body.profile_id is not None and profile is None:
+            raise NotFound("unknown profile")
+        return {"shift_id": ctrl.start_shift(profile or ShiftProfile("Ca mặc định"), body.workers)}
+
+    @app.get("/api/v1/workers")
+    def get_workers(position_id: str | None = None) -> list[dict]:
+        """Roster for the 'pick your name' list at shift start (code + full name only)."""
+        return ctrl.list_workers(position_id)
+
+    @app.post("/api/v1/shift/end")
+    def shift_end() -> dict:
+        return ctrl.end_shift()
+
+    @app.post("/api/v1/recovery/resume")
+    def recovery_resume() -> dict:
+        ctrl.resume_shift()
+        return {"ok": True}
+
+    @app.post("/api/v1/recovery/discard")
+    def recovery_discard() -> dict:
+        return {"shift_id": ctrl.discard_recovered_shift()}
+
+    @app.post("/api/v1/positions/{pid}/start")
+    def position_start(pid: str, body: StartPositionBody) -> dict:
+        ctrl.start_position(pid, body.product_code)
+        return {"ok": True}
+
+    @app.post("/api/v1/positions/{pid}/stop")
+    def position_stop(pid: str) -> dict:
+        ctrl.stop_position(pid)
+        return {"ok": True}
+
+    @app.post("/api/v1/positions/{pid}/hold/start")
+    def hold_start(pid: str) -> dict:
+        ctrl.start_hold(pid)
+        return {"ok": True}
+
+    @app.post("/api/v1/positions/{pid}/hold/end")
+    def hold_end(pid: str, body: HoldEndBody) -> dict:
+        ctrl.end_hold(pid, body.reason, body.note)
+        return {"ok": True}
+
+    @app.get("/api/v1/shifts/{shift_id}/summary")
+    def get_summary(shift_id: str) -> dict:
+        return ctrl.shift_summary(shift_id)
+
+    @app.get("/api/v1/events")
+    def get_events(after_seq: int = 0, limit: int = 500) -> dict:
+        rows = ctrl.events_after(after_seq, min(limit, 2000))
+        return {"station_id": settings.station_id, "events": rows,
+                "next_after_seq": rows[-1]["seq"] if rows else after_seq}
+
+    @app.post("/api/v1/window/pin")
+    def window_pin(body: PinBody) -> Any:
+        if not window.supported:
+            return JSONResponse({"error": "pin_unsupported", "message": "always-on-top not available"}, status_code=501)
+        window.desired = body.on_top
+        return {"on_top": window.desired}
+
+    @app.post("/api/v1/window/mode")
+    def window_mode(body: WindowModeBody) -> dict:
+        """The UI density changed: remember it so the desktop window client can resize its window."""
+        if body.mode not in ("compact", "full"):
+            raise ValueError("mode must be 'compact' or 'full'")
+        window.mode, window.positions = body.mode, max(1, min(body.positions, 4))
+        return {"mode": window.mode}
+
+    @app.post("/api/v1/window/client")
+    def window_client(body: WindowClientBody) -> dict:
+        """Heartbeat from the desktop window client; the reply carries the desired pin state."""
+        return window.heartbeat(body.supported, body.on_top)
+
+    # -------------------------------------------------------------- admin ----
+    @app.post("/api/v1/admin/login")
+    def admin_login(body: LoginBody) -> dict:
+        return auth.login(body.password)
+
+    @app.post("/api/v1/admin/logout")
+    def admin_logout(x_admin_token: str | None = Header(default=None)) -> dict:
+        if x_admin_token:
+            auth.logout(x_admin_token)
+        return {"ok": True}
+
+    @app.post("/api/v1/admin/password")
+    def admin_password(body: PasswordBody, x_admin_token: str | None = Header(default=None)) -> dict:
+        auth.change_password(x_admin_token, body.old, body.new)
+        return {"ok": True}
+
+    @app.get("/api/v1/admin/session")
+    def admin_session(_: str = Depends(admin)) -> dict:
+        return {"ok": True, "idle_s": settings.admin_idle_s}
+
+    @app.get("/api/v1/admin/settings")
+    def admin_get_settings(_: str = Depends(admin)) -> dict:
+        return ctrl.get_tunables()
+
+    @app.put("/api/v1/admin/settings")
+    def admin_put_settings(patch: dict, _: str = Depends(admin)) -> dict:
+        return ctrl.set_tunables(patch)
+
+    @app.post("/api/v1/admin/products")
+    def admin_product(body: ProductBody, _: str = Depends(admin)) -> dict:
+        spec = ProductSpec(body.code.strip(), body.name.strip(), body.target_tact_s)
+        with ctrl.repo.transaction():
+            ctrl.repo.upsert_product(spec, ctrl.clock.now().utc)
+        return {"ok": True}
+
+    @app.delete("/api/v1/admin/products/{code}")
+    def admin_product_delete(code: str, _: str = Depends(admin)) -> dict:
+        with ctrl.repo.transaction():
+            ctrl.repo.deactivate_product(code, ctrl.clock.now().utc)
+        return {"ok": True}
+
+    @app.post("/api/v1/admin/profiles")
+    def admin_profile(body: ProfileBody, _: str = Depends(admin)) -> dict:
+        profile = _profile_from_body(body)
+        with ctrl.repo.transaction():
+            pid = ctrl.repo.save_profile(profile)
+        return {"id": pid}
+
+    @app.delete("/api/v1/admin/profiles/{profile_id}")
+    def admin_profile_delete(profile_id: int, _: str = Depends(admin)) -> dict:
+        with ctrl.repo.transaction():
+            ctrl.repo.deactivate_profile(profile_id)
+        return {"ok": True}
+
+    @app.post("/api/v1/admin/workers")
+    def admin_worker_add(body: WorkerBody, _: str = Depends(admin)) -> dict:
+        if body.position_id not in {p.position_id for p in settings.positions}:
+            raise NotFound(f"unknown position {body.position_id!r}")
+        with ctrl.repo.transaction():
+            ctrl.repo.add_worker(body.position_id, body.code.strip(), body.name.strip(), ctrl.clock.now().utc)
+        return {"ok": True}
+
+    @app.delete("/api/v1/admin/workers/{position_id}/{code}")
+    def admin_worker_delete(position_id: str, code: str, _: str = Depends(admin)) -> dict:
+        with ctrl.repo.transaction():
+            ctrl.repo.deactivate_worker(position_id, code, ctrl.clock.now().utc)
+        return {"ok": True}
+
+    @app.post("/api/v1/admin/positions/{pid}/undo")
+    def admin_undo(pid: str, _: str = Depends(admin)) -> dict:
+        ctrl.undo_last(pid)
+        return {"ok": True}
+
+    @app.post("/api/v1/admin/positions/{pid}/manual-add")
+    def admin_manual(pid: str, body: ManualBody, _: str = Depends(admin)) -> dict:
+        ctrl.manual_add(pid, body.restart_cycle)
+        return {"ok": True}
+
+    @app.get("/api/v1/admin/shifts")
+    def admin_shifts(limit: int = 50, _: str = Depends(admin)) -> list[dict]:
+        return ctrl.list_shifts(limit)
+
+    @app.get("/api/v1/admin/shifts/{shift_id}/csv/{kind}")
+    def admin_csv(shift_id: str, kind: str, _: str = Depends(admin)) -> FileResponse:
+        if kind not in ("cycles", "summary"):
+            raise NotFound("kind must be cycles or summary")
+        files = ctrl.export_shift(shift_id)
+        f = next(p for p in files if p.name.endswith(f"_{kind}.csv"))
+        return FileResponse(f, media_type="text/csv", filename=f.name)
+
+    # ---------------------------------------------------------------- dev ----
+    if settings.dev_mode:
+
+        @app.post("/api/dev/signal")
+        def dev_signal(body: SignalBody) -> dict:
+            if source is None or not hasattr(source, "trigger"):
+                raise NotFound("no simulated source")
+            source.trigger(body.channel)
+            return {"ok": True}
+
+        @app.get("/api/dev/sim")
+        def dev_sim_state() -> dict:
+            return {"available": sim is not None, "running": bool(sim and sim.running),
+                    "stats": sim.stats if sim else {}}
+
+        @app.post("/api/dev/sim")
+        def dev_sim(body: SimBody) -> dict:
+            if sim is None:
+                raise NotFound("simulator not available")
+            sim.start() if body.action == "start" else sim.stop()
+            return {"running": sim.running}
+
+    # ---------------------------------------------------------- websocket ----
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await ws.accept()
+        hub.clients.add(ws)
+        try:
+            await ws.send_json({"type": "state", "data": ctrl.snapshot()})
+            while True:
+                await ws.receive_text()  # clients send nothing; this detects disconnects
+        except WebSocketDisconnect:
+            pass
+        finally:
+            hub.clients.discard(ws)
+
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app

@@ -1,0 +1,79 @@
+# Tact Monitor - example configuration.
+# Copy to config/config.yaml. Every key is optional; the value shown is the default.
+# This file = deployment + hardware wiring + first-boot defaults.
+# Values a manager edits in the UI (positions, thresholds, limits, sound, hold reasons, chart points,
+# layout) are stored in the database and OVERRIDE what is written here.
+
+station_id: station-01          # unique per Pi; sent with every record for the future central collector
+timezone: Asia/Ho_Chi_Minh      # break windows (e.g. 12:00-12:30) are interpreted in this zone
+db_path: data/tactmon.db        # SQLite file
+exports_dir: data/exports       # CSV auto-export at end of shift
+messages_path: config/messages.json   # end-of-shift encouragement sentences (editable, rule-based)
+dev_mode: false                 # true only on a PC: enables /api/dev/* (simulated signals, random simulator)
+host: 127.0.0.1                 # keep loopback: the UI runs on the same Pi
+port: 8000
+layout: horizontal              # 2 positions: horizontal = left/right, vertical = top/bottom
+chart_points: 60                # newest N points shown on the chart (up to ~1000 stays smooth)
+heartbeat_s: 5                  # state checkpoint period. A power cut loses at most this much accounting.
+admin_idle_s: 120               # manager unlock expires after this many seconds without use
+admin_max_attempts: 5           # wrong passwords before the lock...
+admin_lock_s: 30                # ...which lasts this many seconds
+
+# 1..N positions on this Pi. Each has its own signal channel, product, Start button and counters.
+positions:
+  - id: p1                      # a-z 0-9 _ ; used in the database and in channel_map
+    name: "Vị trí 1"
+    debounce_s: 1.0             # hard minimum spacing between two accepted signals (also after Start / after a hold)
+  # - id: p2
+  #   name: "Vị trí 2"
+  #   debounce_s: 1.0
+
+alerts:                         # remaining-time bar
+  orange_s: 20                  # bar turns orange when this many seconds remain...
+  red_s: 5                      # ...and bright red here
+  orange_max_frac: 0.40         # for short tacts the thresholds are capped to 40% / 15% of the tact,
+  red_max_frac: 0.15            # so the bar does not start the cycle already red
+
+limits:                         # plausibility band of a cycle, as % of the target tact
+  floor_pct: 30                 # shorter than this = noise (double trigger, contact chatter). 0 disables.
+  ceiling_pct: 200              # longer than this = abnormal stall (waiting that was not declared as a hold)
+  short_policy: reject          # reject = ignore like noise (not counted, cycle timer NOT reset)
+                                # flag   = count it but mark it abnormal
+  # Abnormal cycles are drawn hollow on the chart and excluded from the "worker cycle" average.
+  # The first cycle after Start is never rejected as noise (only flagged), because the product may
+  # have been started before the button was pressed.
+
+sound:
+  enabled: true
+  volume: 0.6                   # 0..1
+
+# Causes offered when a worker ends a hold ("chế độ chờ"). A cause is mandatory.
+hold_reasons:
+  - { code: equipment_failure, label: "Hỏng thiết bị" }
+  - { code: material_shortage, label: "Thiếu vật tư / linh kiện" }
+  - { code: upstream_wait,     label: "Chờ công đoạn trước" }
+  - { code: quality_check,     label: "Chờ kiểm tra chất lượng" }
+  - { code: safety,            label: "Sự cố an toàn" }
+  - { code: other,             label: "Khác (ghi rõ)", requires_note: true }
+
+signals:
+  source: simulated             # simulated | gpio | evdev
+
+  # channel id -> position id. Rewire hardware by editing this map, not code.
+  channel_map:
+    ch1: p1
+    # ch2: p2
+
+  simulated:                    # dev only: keys on the PC keyboard / HTTP POST /api/dev/signal
+    keys: { "1": ch1, "2": ch2 }
+
+  # gpio:                       # gpiozero + lgpio, internal pull-up, contact to GND, falling edge.
+  #   bounce_time: 0.05         # seconds. GPIO tolerates 3.3 V ONLY: 12/24 V needs optocoupler/relay.
+  #   channels:
+  #     ch1: 17                 # BCM pin numbers
+  #     ch2: 27
+  # evdev:                      # USB button / footswitch that looks like a keyboard
+  #   device: "name:USB Foot Switch"   # or a /dev/input/by-id/... path (stable across reboots)
+  #   grab: true                # exclusive: keys never reach other apps
+  #   reconnect_s: 2            # retry period when the device is unplugged
+  #   keys: { KEY_A: ch1, KEY_B: ch2 }

@@ -1,0 +1,8 @@
+{
+  "mirror": "D:\PROJECTS_2\TACK_CONTROL",
+  "channel": "stable",
+  "test_cmd": "D:\PROJECTS_2\TACK_CONTROL\.venv\Scripts\python.exe -m pytest tests -q",
+  "skip_rel": ["config/config.yaml", "graphify-out", "history", "data"],
+  "skip_patterns": [],
+  "skip_dirs": []
+}

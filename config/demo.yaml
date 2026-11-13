@@ -1,0 +1,18 @@
+# Demo / screenshot configuration: 2 positions, simulated signals, dev endpoints on.
+# Run:  python -m tactmon --config config/demo.yaml --db data/demo.db --sim-speed 30 --sim-start 11:40
+station_id: demo-station
+line_name: "Dây chuyền lắp ráp A"
+station_name: "Trạm 3"
+timezone: Asia/Ho_Chi_Minh
+db_path: data/demo.db
+exports_dir: data/demo_exports
+dev_mode: true
+layout: horizontal
+chart_points: 60
+positions:
+  - { id: p1, name: "Vị trí 1", debounce_s: 1.0 }
+  - { id: p2, name: "Vị trí 2", debounce_s: 1.0 }
+signals:
+  source: simulated
+  channel_map: { ch1: p1, ch2: p2 }
+  simulated: { keys: { "1": ch1, "2": ch2 } }
