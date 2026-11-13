@@ -51,6 +51,12 @@ class SoundSettings:
 
 
 @dataclass
+class HubSettings:
+    enabled: bool = False  # this station is also the line hub (line settings, pairing, data collection, line reports)
+    sync_interval_s: float = 5.0  # a paired station pushes data / pulls config this often
+
+
+@dataclass
 class SignalsConfig:
     source: str = "simulated"  # simulated | gpio | evdev
     # channel id -> position id. Change wiring here, never in code.
@@ -86,6 +92,7 @@ class Settings:
     admin_idle_s: float = 120.0  # manager unlock expires after this much inactivity
     admin_max_attempts: int = 5
     admin_lock_s: float = 30.0
+    hub: HubSettings = field(default_factory=HubSettings)
     signals: SignalsConfig = field(default_factory=SignalsConfig)
 
     def tzinfo(self) -> tzinfo:
@@ -148,6 +155,8 @@ def validate(s: Settings) -> Settings:
         raise ConfigError("line_name and station_name must not be empty")
     if s.layout not in ("horizontal", "vertical"):
         raise ConfigError("layout must be 'horizontal' or 'vertical'")
+    if s.hub.sync_interval_s <= 0:
+        raise ConfigError("hub.sync_interval_s must be > 0")
     if not 0 <= s.sound.volume <= 1:
         raise ConfigError("sound.volume must be within 0..1")
     codes = [r.code for r in s.hold_reasons]
@@ -183,6 +192,8 @@ def load_settings(path: str | Path | None = None) -> Settings:
             s.sound = SoundSettings(**data["sound"])
         if "hold_reasons" in data:
             s.hold_reasons = _hold_reasons(data["hold_reasons"])
+        if "hub" in data:
+            s.hub = HubSettings(**data["hub"])
         if "signals" in data:
             base = s.signals
             sig = data["signals"]

@@ -1,6 +1,6 @@
 """Schema + forward-only migrations. Bump SCHEMA_VERSION and append to MIGRATIONS."""
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 MIGRATIONS: dict[int, str] = {
     1: """
@@ -167,5 +167,93 @@ MIGRATIONS: dict[int, str] = {
     ALTER TABLE events ADD COLUMN worker_name TEXT;
     ALTER TABLE events ADD COLUMN product_code TEXT;
     ALTER TABLE events ADD COLUMN product_name TEXT;
+    """,
+    4: """
+    -- Line level (hub) and shift hand-over. NOTE: statements are split on the semicolon character, so never put one in a comment.
+
+    -- Where a catalogue / roster entry comes from: local (edited on this station) or line (pushed by the line hub).
+    ALTER TABLE products ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
+    ALTER TABLE shift_profiles ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
+    ALTER TABLE workers ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
+
+    -- A worker takes over a position in the middle of a shift (events carry the worker at the time).
+    CREATE TABLE worker_changes (
+        id               TEXT PRIMARY KEY,
+        shift_id         TEXT NOT NULL,
+        position_id      TEXT NOT NULL,
+        position_name    TEXT,
+        worker_code      TEXT NOT NULL,
+        worker_name      TEXT NOT NULL,
+        prev_worker_code TEXT,
+        at_utc           TEXT NOT NULL,
+        line_name        TEXT,
+        station_name     TEXT
+    );
+    CREATE INDEX worker_changes_shift ON worker_changes(shift_id, position_id);
+
+    -- Station outbox: every changed row (full snapshot as JSON) waits here until the hub acknowledges it.
+    CREATE TABLE sync_log (
+        seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+        tbl          TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    );
+
+    -- ---- hub side (used only when this station is the line hub) ----
+    CREATE TABLE hub_lines (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL,
+        mode            TEXT NOT NULL CHECK (mode IN ('flow', 'independent')),
+        current_product TEXT,
+        config_version  INTEGER NOT NULL DEFAULT 1,
+        config_json     TEXT NOT NULL DEFAULT '{}',
+        updated_utc     TEXT NOT NULL,
+        active          INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE hub_stations (
+        station_id     TEXT PRIMARY KEY,
+        line_id        TEXT NOT NULL,
+        station_name   TEXT,
+        station_order  INTEGER NOT NULL DEFAULT 1,
+        token_hash     TEXT NOT NULL,
+        paired_utc     TEXT NOT NULL,
+        last_seen_utc  TEXT,
+        clock_offset_s REAL,
+        status_json    TEXT
+    );
+    CREATE INDEX hub_stations_line ON hub_stations(line_id);
+
+    CREATE TABLE hub_pairing (
+        code_hash     TEXT PRIMARY KEY,
+        line_id       TEXT NOT NULL,
+        station_order INTEGER NOT NULL DEFAULT 1,
+        expires_utc   TEXT NOT NULL
+    );
+
+    -- Latest snapshot of every row a station ever sent (upsert by station + table + key = idempotent).
+    CREATE TABLE hub_rows (
+        station_id   TEXT NOT NULL,
+        tbl          TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        shift_id     TEXT,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (station_id, tbl, key)
+    );
+    CREATE INDEX hub_rows_shift ON hub_rows(station_id, shift_id);
+
+    CREATE TABLE hub_users (
+        username      TEXT PRIMARY KEY,
+        password_hash TEXT NOT NULL,
+        role          TEXT NOT NULL CHECK (role IN ('admin', 'leader')),
+        display_name  TEXT,
+        must_change   INTEGER NOT NULL DEFAULT 1,
+        active        INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE hub_user_lines (
+        username TEXT NOT NULL,
+        line_id  TEXT NOT NULL,
+        PRIMARY KEY (username, line_id)
+    );
     """,
 }

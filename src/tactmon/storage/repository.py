@@ -54,12 +54,15 @@ class Repository:
     def __init__(self, path: str | Path) -> None:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = str(path)
         # isolation_level=None: we manage transactions explicitly via transaction().
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")  # safe with WAL; fewer SD-card syncs
         self._migrate()
+        # once the station is paired with a line hub every changed row is also queued in sync_log (the outbox)
+        self.sync_logging = self.get_meta("hub_token") is not None
 
     def close(self) -> None:
         self._db.close()
@@ -105,6 +108,17 @@ class Repository:
             (key, value),
         )
 
+    def delete_meta(self, key: str) -> None:
+        self._db.execute("DELETE FROM meta WHERE key=?", (key,))
+
+    def detach_line_sources(self) -> None:
+        """After unpairing: keep what the line pushed, but it becomes locally editable."""
+        for tbl in ("products", "shift_profiles", "workers"):
+            self._db.execute(f"UPDATE {tbl} SET source='local' WHERE source='line'")
+
+    def clear_sync_log(self) -> None:
+        self._db.execute("DELETE FROM sync_log")
+
     # ------------------------------------------------------------- products --
     def upsert_product(self, p: ProductSpec, now: datetime) -> None:
         self._db.execute(
@@ -126,6 +140,12 @@ class Repository:
             "SELECT code, name, target_tact_s FROM products WHERE active=1 ORDER BY code"
         ).fetchall()
         return [ProductSpec(r["code"], r["name"], r["target_tact_s"]) for r in rows]
+
+    def product_sources(self) -> dict[str, str]:
+        return {r["code"]: r["source"] for r in self._db.execute("SELECT code, source FROM products WHERE active=1")}
+
+    def profile_sources(self) -> dict[str, str]:
+        return {r["name"]: r["source"] for r in self._db.execute("SELECT name, source FROM shift_profiles WHERE active=1")}
 
     def deactivate_product(self, code: str, now: datetime) -> None:
         self._db.execute(
@@ -170,6 +190,51 @@ class Repository:
             profile_id=r["id"],
         )
 
+    # --------------------------------------------------------------- outbox ---
+    _SYNC_KEYS = {"events": "uuid", "runs": "id", "holds": "id", "gaps": "id", "shifts": "id",
+                  "worker_changes": "id"}
+
+    def _log(self, tbl: str, key: str) -> None:
+        if not self.sync_logging:
+            return
+        r = self._db.execute(f"SELECT * FROM {tbl} WHERE {self._SYNC_KEYS[tbl]}=?", (key,)).fetchone()
+        if r is not None:
+            self._db.execute("INSERT INTO sync_log(tbl, key, payload_json) VALUES (?,?,?)",
+                             (tbl, key, json.dumps(dict(r), ensure_ascii=False)))
+
+    def _log_shift_workers(self, shift_id: str) -> None:
+        if not self.sync_logging:
+            return
+        for r in self._db.execute("SELECT * FROM shift_workers WHERE shift_id=?", (shift_id,)).fetchall():
+            self._db.execute("INSERT INTO sync_log(tbl, key, payload_json) VALUES (?,?,?)",
+                             ("shift_workers", f"{r['shift_id']}|{r['position_id']}", json.dumps(dict(r), ensure_ascii=False)))
+
+    def sync_pending(self, limit: int = 500) -> list[dict]:
+        return [{"seq": r["seq"], "tbl": r["tbl"], "key": r["key"], "payload": json.loads(r["payload_json"])}
+                for r in self._db.execute("SELECT * FROM sync_log ORDER BY seq LIMIT ?", (limit,)).fetchall()]
+
+    def sync_ack(self, upto_seq: int) -> None:
+        self._db.execute("DELETE FROM sync_log WHERE seq<=?", (upto_seq,))
+
+    def sync_count(self) -> int:
+        return self._db.execute("SELECT COUNT(*) c FROM sync_log").fetchone()["c"]
+
+    def set_sync_logging(self, on: bool) -> None:
+        self.sync_logging = on
+
+    def backfill_sync_log(self, since_utc: str) -> int:
+        """Queue everything of the shifts started since `since_utc` (used right after pairing)."""
+        before = self.sync_count()
+        for sh in self._db.execute("SELECT id FROM shifts WHERE started_utc>=?", (since_utc,)).fetchall():
+            sid = sh["id"]
+            self._log("shifts", sid)
+            self._log_shift_workers(sid)
+            for tbl in ("events", "runs", "holds", "gaps", "worker_changes"):
+                key = self._SYNC_KEYS[tbl]
+                for r in self._db.execute(f"SELECT {key} k FROM {tbl} WHERE shift_id=?", (sid,)).fetchall():
+                    self._log(tbl, r["k"])
+        return self.sync_count() - before
+
     # --------------------------------------------------------------- shifts --
     def insert_shift(
         self,
@@ -195,6 +260,8 @@ class Repository:
                    VALUES (?,?,?,?,?)""",
                 (shift_id, w["position_id"], w["position_name"], w["worker_code"], w["worker_name"]),
             )
+        self._log("shifts", shift_id)
+        self._log_shift_workers(shift_id)
 
     def shift_context(self, shift_id: str) -> tuple[str, str, dict[str, dict]]:
         """(line_name, station_name, {position_id: {position_name, worker_code, worker_name}})."""
@@ -217,21 +284,87 @@ class Repository:
             (position_id, code, name, iso_utc(now)),
         )
 
+    LINE_WIDE = "*"  # roster scope of workers pushed by the line hub: valid on every position of the line
+
     def list_workers(self, position_id: str | None = None) -> list[dict]:
-        sql = "SELECT position_id, code, name FROM workers WHERE active=1"
+        """Roster of a position = its own workers + the line-wide ones (own entry wins on the same code)."""
+        sql = "SELECT position_id, code, name, source FROM workers WHERE active=1"
         args: list = []
         if position_id is not None:
-            sql += " AND position_id=?"
-            args.append(position_id)
-        sql += " ORDER BY position_id, code"
-        return [dict(r) for r in self._db.execute(sql, args).fetchall()]
+            sql += " AND (position_id=? OR position_id=?)"
+            args += [position_id, self.LINE_WIDE]
+        sql += " ORDER BY code, position_id"
+        out: dict[str, dict] = {}
+        for r in self._db.execute(sql, args).fetchall():
+            d = dict(r)
+            if position_id is not None:
+                if d["code"] in out and d["position_id"] == self.LINE_WIDE:
+                    continue
+                if d["position_id"] == self.LINE_WIDE:
+                    d["position_id"] = position_id
+                out[d["code"]] = d
+            else:
+                out[f"{d['position_id']}|{d['code']}"] = d
+        return sorted(out.values(), key=lambda d: (d["position_id"], d["code"]))
 
     def get_worker(self, position_id: str, code: str) -> dict | None:
         r = self._db.execute(
-            "SELECT position_id, code, name FROM workers WHERE position_id=? AND code=? AND active=1",
-            (position_id, code),
+            "SELECT position_id, code, name, source FROM workers WHERE code=? AND active=1 "
+            "AND (position_id=? OR position_id=?) ORDER BY position_id='*' LIMIT 1",
+            (code, position_id, self.LINE_WIDE),
         ).fetchone()
         return dict(r) if r else None
+
+    # ----------------------------------------------- catalogue pushed by the line hub --
+    def sync_line_products(self, items: list[dict], now: datetime) -> None:
+        """Make the line-sourced products equal `items`; local ones are never touched."""
+        self._db.execute("UPDATE products SET active=0 WHERE source='line'")
+        for it in items:
+            self._db.execute(
+                """INSERT INTO products(code, name, target_tact_s, active, updated_utc, source) VALUES (?,?,?,1,?, 'line')
+                   ON CONFLICT(code) DO UPDATE SET name=excluded.name, target_tact_s=excluded.target_tact_s,
+                       active=1, updated_utc=excluded.updated_utc, source='line'""",
+                (it["code"], it["name"], float(it["target_tact_s"]), iso_utc(now)),
+            )
+
+    def sync_line_profiles(self, items: list[dict]) -> None:
+        self._db.execute("UPDATE shift_profiles SET active=0 WHERE source='line'")
+        for it in items:
+            breaks = json.dumps(it.get("breaks", []))
+            self._db.execute(
+                """INSERT INTO shift_profiles(name, start_time, end_time, breaks_json, active, source) VALUES (?,?,?,?,1,'line')
+                   ON CONFLICT(name) DO UPDATE SET start_time=excluded.start_time, end_time=excluded.end_time,
+                       breaks_json=excluded.breaks_json, active=1, source='line'""",
+                (it["name"], it.get("start_time"), it.get("end_time"), breaks),
+            )
+
+    def sync_line_workers(self, items: list[dict], now: datetime) -> None:
+        self._db.execute("UPDATE workers SET active=0 WHERE source='line'")
+        for it in items:
+            self._db.execute(
+                """INSERT INTO workers(position_id, code, name, active, updated_utc, source) VALUES (?,?,?,1,?, 'line')
+                   ON CONFLICT(position_id, code) DO UPDATE SET name=excluded.name, active=1,
+                       updated_utc=excluded.updated_utc, source='line'""",
+                (self.LINE_WIDE, it["code"], it["name"], iso_utc(now)),
+            )
+
+    # ------------------------------------------------------- mid-shift hand-over --
+    def update_shift_worker(self, shift_id: str, position_id: str, worker_code: str, worker_name: str) -> None:
+        self._db.execute("UPDATE shift_workers SET worker_code=?, worker_name=? WHERE shift_id=? AND position_id=?",
+                         (worker_code, worker_name, shift_id, position_id))
+        self._log_shift_workers(shift_id)
+
+    def add_worker_change(self, row: dict) -> None:
+        self._db.execute(
+            """INSERT INTO worker_changes(id, shift_id, position_id, position_name, worker_code, worker_name,
+                                          prev_worker_code, at_utc, line_name, station_name)
+               VALUES (:id,:shift_id,:position_id,:position_name,:worker_code,:worker_name,:prev_worker_code,
+                       :at_utc,:line_name,:station_name)""", row)
+        self._log("worker_changes", row["id"])
+
+    def list_worker_changes(self, shift_id: str) -> list[dict]:
+        return [dict(r) for r in self._db.execute(
+            "SELECT * FROM worker_changes WHERE shift_id=? ORDER BY at_utc", (shift_id,)).fetchall()]
 
     def deactivate_worker(self, position_id: str, code: str, now: datetime) -> None:
         self._db.execute(
@@ -245,6 +378,7 @@ class Repository:
             (iso_utc(ended), reason, shift_id),
         )
         self._db.execute("DELETE FROM checkpoints WHERE shift_id=?", (shift_id,))
+        self._log("shifts", shift_id)
 
     def get_open_shift(self) -> sqlite3.Row | None:
         return self._db.execute(
@@ -334,6 +468,14 @@ class Repository:
                     )
                 else:  # pragma: no cover
                     raise TypeError(f"unknown record {rec!r}")
+                if isinstance(rec, CycleRecord):
+                    self._log("events", rec.uuid)
+                elif isinstance(rec, (RunOpened, RunClosed)):
+                    self._log("runs", rec.run_id)
+                elif isinstance(rec, (HoldOpened, HoldClosed)):
+                    self._log("holds", rec.hold_id)
+                elif isinstance(rec, GapClosed):
+                    self._log("gaps", rec.gap_id)
 
     # --------------------------------------------------------------- queries --
     def load_cycle_entries(self, shift_id: str) -> dict[str, list[CycleEntry]]:

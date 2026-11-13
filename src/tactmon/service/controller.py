@@ -9,12 +9,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -41,6 +42,9 @@ from ..storage.repository import Repository, profile_from_json
 from .export import write_shift_csv
 
 log = logging.getLogger(__name__)
+
+# settings the line hub owns while this station is paired (the rest stays local)
+LINE_MANAGED = ("line_name", "hold_reasons", "alerts", "limits")
 
 
 class NoActiveShift(TactError):
@@ -69,6 +73,10 @@ class WorkerRequired(TactError):
 
 class UnknownWorker(TactError):
     code = "unknown_worker"
+
+
+class ManagedByLine(TactError):
+    code = "managed_by_line"  # this setting is owned by the line hub while the station is paired
 
 
 class SettingsLocked(TactError):
@@ -111,6 +119,7 @@ class StationController:
         # traceability context of the open shift, copied onto every persisted row
         self._ctx_base: dict = {}
         self._ctx_workers: dict[str, dict] = {}
+        self._line: dict = self._load_line_state()
         self._load_tunables()
         self._tz = settings.tzinfo()
         self._detect_recovery()
@@ -127,6 +136,141 @@ class StationController:
             except Exception:  # a broken listener must never break counting
                 log.exception("listener failed")
 
+    # ----------------------------------------------------------- line (hub) ---
+    def _load_line_state(self) -> dict:
+        r = self.repo
+        info = json.loads(r.get_meta("hub_line_json") or "{}")
+        return {"paired": r.get_meta("hub_token") is not None, "hub_url": r.get_meta("hub_url") or "",
+                "line_id": r.get_meta("hub_line_id") or "", "name": info.get("name", ""), "mode": info.get("mode", ""),
+                "current_product": info.get("current_product"), "current_product_name": info.get("current_product_name"),
+                "version": int(r.get_meta("hub_config_version") or 0), "connected": False,
+                "last_sync_utc": None, "error": None}
+
+    def line_info(self) -> dict:
+        d = dict(self._line)
+        d["outbox"] = self.repo.sync_count() if d["paired"] else 0
+        d.pop("token", None)
+        return d
+
+    def line_credentials(self) -> tuple[str, str, str, str] | None:
+        """(hub_url, line_id, station_id, token) while paired."""
+        with self._lock:
+            if not self._line["paired"]:
+                return None
+            return (self._line["hub_url"], self._line["line_id"], self.settings.station_id,
+                    self.repo.get_meta("hub_token") or "")
+
+    def bind_line(self, hub_url: str, line_id: str, token: str) -> None:
+        """Pairing succeeded: remember the hub, start queueing every row for it, queue the recent past."""
+        with self._lock:
+            now = self.clock.now().utc
+            with self.repo.transaction():
+                self.repo.set_meta("hub_url", hub_url)
+                self.repo.set_meta("hub_line_id", line_id)
+                self.repo.set_meta("hub_token", token)
+                self.repo.set_meta("hub_config_version", "0")
+                self.repo.set_sync_logging(True)
+                self.repo.backfill_sync_log(iso_utc(now - timedelta(days=14)))
+            self._line.update(paired=True, hub_url=hub_url, line_id=line_id, version=0, error=None)
+        self._notify()
+
+    def unbind_line(self) -> None:
+        with self._lock:
+            with self.repo.transaction():
+                for k in ("hub_url", "hub_line_id", "hub_token", "hub_config_version", "hub_line_json"):
+                    self.repo.delete_meta(k)
+                self.repo.set_sync_logging(False)
+                self.repo.clear_sync_log()
+                self.repo.detach_line_sources()
+                # keep the last line values as local ones, so the station still behaves the same
+                self.repo.set_setting("tunables", tunables_to_dict(self.settings), self.clock.now().utc)
+                self.repo.set_setting("line_tunables", {}, self.clock.now().utc)
+            self._line = self._load_line_state()
+        self._notify()
+
+    def apply_line_config(self, cfg: dict) -> None:
+        """Install a config document pulled from the hub (products, shifts, roster, tunables)."""
+        with self._lock:
+            now = self.clock.now().utc
+            line = cfg["line"]
+            lt: dict = {"line_name": line["name"]}
+            if cfg.get("hold_reasons"):
+                lt["hold_reasons"] = cfg["hold_reasons"]
+            if cfg.get("alerts"):
+                lt["alerts"] = cfg["alerts"]
+            if cfg.get("limits"):
+                lt["limits"] = cfg["limits"]
+            with self.repo.transaction():
+                self.repo.sync_line_products(cfg.get("products", []), now)
+                self.repo.sync_line_profiles(cfg.get("profiles", []))
+                self.repo.sync_line_workers(cfg.get("workers", []), now)
+                self.repo.set_setting("line_tunables", lt, now)
+                self.repo.set_meta("hub_config_version", str(cfg["version"]))
+                self.repo.set_meta("hub_line_json", json.dumps(line, ensure_ascii=False))
+            try:
+                apply_tunables(self.settings, lt)
+            except ConfigError:
+                log.exception("line tunables rejected")
+            if self._shift is not None:
+                self._shift.set_tunables(self.settings.alerts, self.settings.limits)
+            self._line.update(version=cfg["version"], name=line["name"], mode=line["mode"],
+                              current_product=line.get("current_product"),
+                              current_product_name=line.get("current_product_name"))
+        self._notify()
+
+    def record_sync(self, ok: bool, error: str | None = None) -> None:
+        with self._lock:
+            self._line["connected"] = ok
+            self._line["error"] = None if ok else error
+            if ok:
+                self._line["last_sync_utc"] = iso_utc(self.clock.now().utc)
+
+    def outbox_batch(self, limit: int = 500) -> list[dict]:
+        with self._lock:
+            return self.repo.sync_pending(limit)
+
+    def outbox_ack(self, seq: int) -> None:
+        with self._lock:
+            with self.repo.transaction():
+                self.repo.sync_ack(seq)
+
+    def status_for_hub(self) -> dict:
+        """Compact live state sent along with every push (the hub shows it)."""
+        snap = self.snapshot()
+        return {
+            "shift": snap["shift"]["profile_name"] if snap["shift"] else None,
+            "shift_id": snap["shift"]["shift_id"] if snap["shift"] else None,
+            # live accumulators: a run that is still open has no effective_s in the log yet, so the hub takes
+            # these for the shift in progress (closed shifts are recomputed from the rows)
+            "positions": [{"position_id": p["position_id"], "name": p["name"], "state": p["state"], "alert": p["alert"],
+                           "product_code": p["product_code"], "actual_qty": p["actual_qty"], "target_qty": p["target_qty"],
+                           "operating_s": p["operating_s"], "downtime_s": p["downtime_s"], "changeover_s": p["changeover_s"],
+                           "worker_code": p["worker_code"], "worker_name": p["worker_name"]} for p in snap["positions"]],
+            "recovery": bool(snap["recovery"]),
+        }
+
+    def change_worker(self, position_id: str, worker_code: str) -> None:
+        """Another worker takes over this position in the middle of the shift (recorded, no password)."""
+        with self._lock:
+            engine = self._engine()
+            engine.position(position_id)  # KeyError for an unknown position
+            w = self.repo.get_worker(position_id, (worker_code or "").strip())
+            if w is None:
+                raise UnknownWorker(f"worker {worker_code!r} is not in the roster of {position_id}")
+            cur = self._ctx_workers.get(position_id, {})
+            if cur.get("worker_code") == w["code"]:
+                return
+            now = self.clock.now().utc
+            row = {"id": self._new_id(), "shift_id": engine.shift_id, "position_id": position_id,
+                   "position_name": cur.get("position_name") or position_id, "worker_code": w["code"],
+                   "worker_name": w["name"], "prev_worker_code": cur.get("worker_code") or None, "at_utc": iso_utc(now),
+                   "line_name": self._ctx_base.get("line_name"), "station_name": self._ctx_base.get("station_name")}
+            with self.repo.transaction():
+                self.repo.add_worker_change(row)
+                self.repo.update_shift_worker(engine.shift_id, position_id, w["code"], w["name"])
+            self._ctx_workers[position_id] = {**cur, "worker_code": w["code"], "worker_name": w["name"]}
+        self._notify()
+
     # ---------------------------------------------------- traceability context --
     def _ctx(self, position_id: str) -> dict:
         return {**self._ctx_base, **self._ctx_workers.get(position_id, {})}
@@ -142,12 +286,13 @@ class StationController:
 
     # ------------------------------------------------------------ tunables --
     def _load_tunables(self) -> None:
-        saved = self.repo.get_setting("tunables")
-        if isinstance(saved, dict) and saved:
-            try:
-                apply_tunables(self.settings, saved)
-            except ConfigError:
-                log.exception("stored settings are invalid; falling back to the config file")
+        for key in ("tunables", "line_tunables"):  # the line's values win over local ones
+            saved = self.repo.get_setting(key)
+            if isinstance(saved, dict) and saved:
+                try:
+                    apply_tunables(self.settings, saved)
+                except ConfigError:
+                    log.exception("stored %s are invalid; ignored", key)
 
     def get_tunables(self) -> dict:
         with self._lock:
@@ -158,9 +303,15 @@ class StationController:
         with self._lock:
             if ("positions" in patch or "channel_map" in patch) and self._shift is not None:
                 raise SettingsLocked("end the current shift before changing positions")
+            if self._line["paired"] and any(k in patch for k in LINE_MANAGED):
+                raise ManagedByLine("managed by the line hub: " + ", ".join(k for k in LINE_MANAGED if k in patch))
             apply_tunables(self.settings, patch)  # raises ConfigError, settings untouched on error
+            local = tunables_to_dict(self.settings)
+            if self._line["paired"]:
+                for k in LINE_MANAGED:
+                    local.pop(k, None)
             with self.repo.transaction():
-                self.repo.set_setting("tunables", tunables_to_dict(self.settings), self.clock.now().utc)
+                self.repo.set_setting("tunables", local, self.clock.now().utc)
             if self._shift is not None:
                 self._shift.set_tunables(self.settings.alerts, self.settings.limits)
             result = tunables_to_dict(self.settings)
@@ -175,6 +326,8 @@ class StationController:
             "line_name": s.line_name,
             "station_name": s.station_name,
             "require_worker": s.require_worker,
+            "hub_enabled": s.hub.enabled,
+            "line": self.line_info(),
             "timezone": s.timezone,
             "layout": s.layout,
             "chart_points": s.chart_points,
@@ -442,6 +595,7 @@ class StationController:
                 "rate": float(getattr(self.clock, "speed", 1.0)),
                 "line_name": self.settings.line_name,
                 "station_name": self.settings.station_name,
+                "line": self.line_info(),
                 "shift": None,
                 "recovery": None,
                 "positions": [],
@@ -512,9 +666,22 @@ class StationController:
         positions = [(pid, names.get(pid, pid)) for pid in order]
         summary = build_shift_summary(shift, positions, runs, gaps, holds, events)
         summary["line_name"], summary["station_name"] = line, station
+        summary["worker_changes"] = self.repo.list_worker_changes(shift_id)
+        undone = {e["ref_uuid"] for e in events if e["kind"] == "undo"}
         for p in summary["positions"]:
             w = workers.get(p["position_id"], {})
             p["worker_code"], p["worker_name"] = w.get("worker_code", ""), w.get("worker_name", "")
+            by: dict[str, dict] = {}
+            for e in events:
+                if e["position_id"] != p["position_id"] or e["kind"] not in ("normal", "manual") or e["uuid"] in undone:
+                    continue
+                a = by.setdefault(e.get("worker_code") or "", {"worker_code": e.get("worker_code") or "",
+                                                               "worker_name": e.get("worker_name") or "", "qty": 0, "t": []})
+                a["qty"] += 1
+                if e["tact_s"] is not None and not e["flag"]:
+                    a["t"].append(e["tact_s"])
+            p["workers"] = [{"worker_code": a["worker_code"], "worker_name": a["worker_name"], "qty": a["qty"],
+                             "worker_cycle_s": sum(a["t"]) / len(a["t"]) if a["t"] else None} for a in by.values()]
         return summary, {"events": events, "runs": runs}
 
     def shift_summary(self, shift_id: str) -> dict:

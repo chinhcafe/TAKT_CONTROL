@@ -1,0 +1,20 @@
+# Demo of a production line: several single-position stations on one machine (one of them is the hub).
+# Used by tools/line_demo.py and the Pi verification (`verify line`). Station id / name / port come from the command line.
+station_id: demo-station
+line_name: "Dây chuyền demo"
+station_name: "Trạm demo"
+timezone: Asia/Ho_Chi_Minh
+db_path: data/demo_line.db
+exports_dir: data/demo_line_exports
+dev_mode: true
+layout: horizontal
+require_worker: true
+admin_idle_s: 36000            # the demo clock runs 30x faster: keep manager sessions alive for a few real minutes
+hub:
+  sync_interval_s: 0.3          # demo clock runs 30x: keep pushes well inside the 20 s "connected" window
+positions:
+  - { id: p1, name: "Vị trí 1", debounce_s: 1.0 }
+signals:
+  source: simulated
+  channel_map: { ch1: p1 }
+  simulated: { keys: { "1": ch1 } }

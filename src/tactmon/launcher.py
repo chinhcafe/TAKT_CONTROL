@@ -190,7 +190,8 @@ def run_window(settings: Any, args: Any, clock: Any) -> int:
 
     from .__main__ import build_app
 
-    app, _ctrl, _source, _sim = build_app(settings, clock, getattr(args, "random_sim", False), getattr(args, "seed", None))
+    app, _ctrl, _source, _sim = build_app(settings, clock, getattr(args, "random_sim", False), getattr(args, "seed", None),
+                                          getattr(args, "sim_mean_pct", None))
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_level="warning"))
     thread = threading.Thread(target=server.run, name="uvicorn", daemon=True)
     thread.start()

@@ -36,7 +36,20 @@ from ..core.models import (
     TactError,
 )
 from ..service.auth import AdminAuth, AuthError, InvalidPassword, Locked, PasswordChangeRequired, TokenInvalid, WeakPassword
+from ..hub.auth import Forbidden, HubAuth
+from ..hub.service import HubService
+from ..hub.store import (
+    HubStore,
+    InvalidConfig,
+    InvalidLine,
+    InvalidPairingCode,
+    StationAuthFailed,
+    UnknownLine,
+    UnknownStation,
+)
+from ..service.sync import LineSync, SyncError
 from ..service.controller import (
+    ManagedByLine,
     NoActiveShift,
     NotFound,
     RecoveryPending,
@@ -71,6 +84,15 @@ _STATUS: dict[type, int] = {
     HoldReasonRequired: 422,
     WorkerRequired: 422,
     UnknownWorker: 422,
+    ManagedByLine: 409,
+    Forbidden: 403,
+    UnknownLine: 404,
+    UnknownStation: 404,
+    InvalidLine: 422,
+    InvalidConfig: 422,
+    InvalidPairingCode: 422,
+    StationAuthFailed: 401,
+    SyncError: 502,
 }
 
 
@@ -163,6 +185,15 @@ class PinBody(BaseModel):
     on_top: bool
 
 
+class PairLineBody(BaseModel):
+    hub_url: str
+    code: str
+
+
+class ChangeWorkerBody(BaseModel):
+    worker_code: str
+
+
 class WindowModeBody(BaseModel):
     mode: str  # compact | full
     positions: int = 1
@@ -234,6 +265,8 @@ def create_app(
     source: Any = None,
     sim: Any = None,
     autostart_sim: bool = False,
+    line_hub: tuple[HubStore, HubAuth, HubService] | None = None,
+    sync: LineSync | None = None,
 ) -> FastAPI:
     hub = Hub(ctrl)
     window = WindowBridge(ctrl.clock)
@@ -256,9 +289,13 @@ def create_app(
             source.start(ctrl.handle_signal)
         if sim is not None and autostart_sim:
             sim.start()
+        if sync is not None:
+            sync.start_if_paired()
         try:
             yield
         finally:
+            if sync is not None:
+                sync.stop()
             for t in tasks:
                 t.cancel()
             if sim is not None:
@@ -305,6 +342,16 @@ def create_app(
         cfg["admin_must_change"] = auth.must_change
         return cfg
 
+    @app.get("/api/v1/line/status")
+    def line_status() -> dict:
+        return ctrl.line_info()
+
+    @app.post("/api/v1/positions/{pid}/worker")
+    def position_worker(pid: str, body: ChangeWorkerBody) -> dict:
+        """Shift hand-over: another worker takes this position (no password, recorded with the time)."""
+        ctrl.change_worker(pid, body.worker_code)
+        return {"ok": True}
+
     @app.get("/api/v1/state")
     def get_state() -> dict:
         return ctrl.snapshot()
@@ -315,11 +362,14 @@ def create_app(
 
     @app.get("/api/v1/products")
     def get_products() -> list[dict]:
-        return [{"code": p.code, "name": p.name, "target_tact_s": p.target_tact_s} for p in ctrl.repo.list_products()]
+        src = ctrl.repo.product_sources()
+        return [{"code": p.code, "name": p.name, "target_tact_s": p.target_tact_s, "source": src.get(p.code, "local")}
+                for p in ctrl.repo.list_products()]
 
     @app.get("/api/v1/profiles")
     def get_profiles() -> dict:
-        return {"profiles": [_profile_dict(p) for p in ctrl.repo.list_profiles()],
+        src = ctrl.repo.profile_sources()
+        return {"profiles": [{**_profile_dict(p), "source": src.get(p.name, "local")} for p in ctrl.repo.list_profiles()],
                 "suggested_id": ctrl.suggest_profile_id()}
 
     @app.post("/api/v1/shift/start")
@@ -451,6 +501,19 @@ def create_app(
             ctrl.repo.deactivate_profile(profile_id)
         return {"ok": True}
 
+    @app.post("/api/v1/admin/line/pair")
+    def admin_line_pair(body: PairLineBody, _: str = Depends(admin)) -> dict:
+        if sync is None:
+            raise NotFound("line sync is not available")
+        res = sync.pair(body.hub_url, body.code)
+        return {"line_id": res["line_id"], "order": res["order"], "info": ctrl.line_info()}
+
+    @app.post("/api/v1/admin/line/unpair")
+    def admin_line_unpair(_: str = Depends(admin)) -> dict:
+        if sync is not None:
+            sync.unpair()
+        return ctrl.line_info()
+
     @app.post("/api/v1/admin/workers")
     def admin_worker_add(body: WorkerBody, _: str = Depends(admin)) -> dict:
         if body.position_id not in {p.position_id for p in settings.positions}:
@@ -522,6 +585,11 @@ def create_app(
             pass
         finally:
             hub.clients.discard(ws)
+
+    if line_hub is not None:
+        from ..hub.api import build_router
+
+        app.include_router(build_router(*line_hub))
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app
