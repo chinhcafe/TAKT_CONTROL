@@ -19,6 +19,7 @@ import httpx
 from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
 OUT = ROOT / "docs" / "screenshots"
 PORT = 8765
 BASE = f"http://127.0.0.1:{PORT}"
@@ -226,7 +227,7 @@ def scene_main(pw) -> None:
         time.sleep(0.3)
         shot(page, "22_summary_bottom")
         page.set_viewport_size({"width": 1920, "height": 1080})
-        page.evaluate("document.querySelector('.dlg').scrollTop = 0")
+        page.evaluate("[...document.querySelectorAll('.dlg')].pop().scrollTop = 0")
         shot(page, "23_summary")
         page.set_viewport_size({"width": DIALOG[0], "height": DIALOG[1]})
         page.click(".dlg .btn.blue:has-text('Đóng')")
@@ -291,11 +292,110 @@ def scene_alerts(pw) -> None:
         proc.kill()
 
 
+def scene_line(pw) -> None:
+    """A real line: hub + 3 stations as separate processes, paired over HTTP, producing; then the leader screens."""
+    from line_demo import HUB_PW, ST_PW, LineDemo, call
+
+    tmp = Path(tempfile.mkdtemp(prefix="tactmon_line_"))
+    demo = LineDemo(tmp, 3, base_port=8800, speed=30)
+    browser = pw.chromium.launch(channel="msedge")
+    try:
+        demo.up()
+        demo.setup()
+        demo.start_shifts()
+        demo.run_sims()
+        t0 = time.time()
+        while time.time() - t0 < 120:  # about 45 simulated minutes of production
+            st, rep = demo.hub_call("GET", "/lines/lap_a/report")
+            if st == 200 and rep["output"] >= 30 and rep["wip"] and rep["wip"][0]["max"] >= 1:
+                break
+            time.sleep(2)
+        call(demo.station_urls[1], "POST", "/api/v1/positions/p1/worker", {"worker_code": "NV004"})  # a hand-over on station 2
+        time.sleep(8)
+
+        page = browser.new_page(viewport={"width": COMPACT[0], "height": 300})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.goto(demo.station_urls[0])
+        page.wait_for_selector(".panel")
+        page.set_viewport_size({"width": 900, "height": 330})
+        shot(page, "31_line_station_compact")
+        page.click(".worker-btn")
+        page.wait_for_selector(".dlg .choice")
+        page.set_viewport_size({"width": DIALOG[0], "height": DIALOG[1]})
+        shot(page, "32_handover_dialog")
+        page.keyboard.press("Escape")
+
+        # station settings: the line tab, and a tab that the line now owns (read-only)
+        page.click('button[aria-label="Cài đặt"]')
+        page.wait_for_selector('input[type="password"]')
+        page.fill('input[type="password"]', ST_PW)
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".tab")
+        page.click(".tab:has-text('Dây chuyền')")
+        page.wait_for_selector("text=Kết nối dây chuyền")
+        shot(page, "33_station_line_tab")
+        page.click(".tab:has-text('Sản phẩm')")
+        page.wait_for_selector("text=chỉ xem")
+        shot(page, "34_products_read_only")
+        page.click(".tab:has-text('Dây chuyền')")
+        page.wait_for_selector("text=Mở quản lý dây chuyền")
+        page.click("button:has-text('Mở quản lý dây chuyền')")
+
+        # the hub (leader) screens
+        page.wait_for_selector("text=Đăng nhập bằng tài khoản leader")
+        page.locator(".dlg input").nth(0).fill("admin")
+        page.locator(".dlg input").nth(1).fill(HUB_PW)
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Chuyền nối tiếp đang chạy")
+        time.sleep(1.5)
+        shot(page, "35_hub_overview")
+        page.click('.tabs[role="tablist"] .tab:text-is("Cấu hình chuyền")')
+        page.wait_for_selector("text=Danh mục sản phẩm và tact")
+        shot(page, "36_hub_line_config")
+        page.click('.tabs[role="tablist"] .tab:text-is("Trạm")')
+        page.wait_for_selector("text=Ghép trạm mới")
+        page.click("button:has-text('Tạo mã ghép')")
+        page.wait_for_selector(".pair-code")
+        shot(page, "37_hub_stations_pairing")
+        page.click('.tabs[role="tablist"] .tab:text-is("Báo cáo")')
+        page.wait_for_selector(".kpis")
+        time.sleep(1.0)
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        page.evaluate("[...document.querySelectorAll('.dlg')].pop().scrollTop = 0")
+        shot(page, "38_hub_report")
+        page.evaluate("[...document.querySelectorAll('.dlg')].pop().scrollTop = 900")
+        time.sleep(0.3)
+        shot(page, "39_hub_report_wip_pareto")
+        page.set_viewport_size({"width": DIALOG[0], "height": DIALOG[1]})
+        page.click('.tabs[role="tablist"] .tab:text-is("Tài khoản")')
+        page.wait_for_selector("text=Thêm / sửa tài khoản")
+        page.locator(".dlg input[aria-label='Tên đăng nhập']").fill("leader1")
+        page.locator(".dlg input[aria-label='Mật khẩu']").fill("leader-pass-1")
+        page.locator(".dlg input[aria-label='Tên hiển thị']").fill("Nguyễn Minh Tâm")
+        page.locator(".dlg input[type=checkbox]").nth(0).check()
+        page.locator('.dlg button:text-is("Thêm")').last.click()  # the user form's button (the first one adds a line)
+        page.wait_for_selector("text=Nguyễn Minh Tâm")
+        shot(page, "40_hub_users")
+        if errors:
+            print("BROWSER ERRORS:", errors[:5])
+            raise SystemExit(1)
+    finally:
+        browser.close()
+        demo.down()
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
+    which = sys.argv[1:] or ["main", "alerts", "line"]
     with sync_playwright() as pw:
-        scene_main(pw)
-        scene_alerts(pw)
+        if "main" in which:
+            scene_main(pw)
+        if "alerts" in which:
+            scene_alerts(pw)
+        if "line" in which:
+            scene_line(pw)
     return 0
 
 

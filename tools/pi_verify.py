@@ -1,6 +1,6 @@
 """Verification suite for a real Raspberry Pi (also runs on a PC, skipping what needs Pi hardware).
 
-    .venv/bin/python tools/pi_verify.py [env|gpio|evdev|e2e|perf|all] [--pin 26] [--report DIR]
+    .venv/bin/python tools/pi_verify.py [env|gpio|evdev|e2e|perf|line|all] [--pin 26] [--report DIR]
 
 Parts
   env    versions, Python 3.11 check, libraries (gpiozero/lgpio/evdev), free port
@@ -11,6 +11,8 @@ Parts
   e2e    the whole application as a separate process, driven over HTTP on a fast fake clock: leader flow, workers,
          shift, signals + noise, independent product changes, hold, undo/manual, summary, CSV, power cut + recovery
   perf   events/s through controller + SQLite on this machine's storage, snapshot latency
+  line   a whole line as 3 separate processes (hub station + 2), paired over HTTP: pairing, line settings pushed and
+         locked, store-and-forward (hub killed and restarted), flow bottleneck report, worker hand-over, CSV
 Exit code 0 = everything passed.
 """
 
@@ -417,8 +419,98 @@ def part_perf(args) -> None:
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+# --------------------------------------------------------------------------- line
+def part_line(args) -> None:
+    print("== line (hub + 3 stations as separate processes, over real HTTP)")
+    sys.path.insert(0, str(ROOT / "tools"))
+    from line_demo import HUB_PW, ST_PW, LineDemo, call
+
+    base = 18800
+    while any(_port_busy(base + i) for i in range(3)):
+        base += 10
+    tmp = Path(tempfile.mkdtemp(prefix="takt_line_"))
+    demo = LineDemo(tmp, 3, base_port=base, speed=30)
+    try:
+        t0 = time.time()
+        demo.up()
+        check("hub + 2 stations start as separate processes", True, f"ports {base}..{base + 2}, {time.time() - t0:.1f} s")
+        demo.setup()
+        infos = [call(u, "GET", "/api/v1/line/status")[1] for u in demo.station_urls]
+        check("all 3 stations paired with the one-time code", all(i["paired"] for i in infos), str([i["line_id"] for i in infos]))
+        st, again = call(demo.hub, "POST", "/api/v1/hub/login", {"username": "admin", "password": "wrong"})
+        check("hub rejects a wrong password", st == 401, f"HTTP {st}")
+
+        prods = [call(u, "GET", "/api/v1/products")[1] for u in demo.station_urls]
+        flat = [[p for p in (x if isinstance(x, list) else x.get("products", []))] for x in prods]
+        check("line product catalogue reached every station (source=line)",
+              all(any(p["code"] == "SP-A" and p.get("source") == "line" for p in f) for f in flat))
+        _, lr = call(demo.station_urls[1], "POST", "/api/v1/admin/login", {"password": ST_PW})
+        st, _r = call(demo.station_urls[1], "PUT", "/api/v1/admin/settings", {"line_name": "tự ý đổi"}, {"X-Admin-Token": lr["token"]})
+        check("line-managed setting is locked at a paired station", st == 409, f"HTTP {st}")
+
+        demo.start_shifts()
+        demo.run_sims()
+        deadline = time.time() + 150
+        rep = None
+        while time.time() < deadline:
+            st, rep = demo.hub_call("GET", "/lines/lap_a/report")
+            if st == 200 and rep["output"] >= 25 and rep["wip"] and rep["bottleneck"]:
+                break
+            time.sleep(2)
+        check("hub collects every station's counts while the shift is open", bool(rep) and rep["output"] >= 25,
+              f"output {rep['output'] if rep else None}")
+        check("flow bottleneck is the deliberately slow station 2", bool(rep and rep["bottleneck"]) and rep["bottleneck"]["station_id"] == "st2",
+              str(rep and rep["bottleneck"] and rep["bottleneck"]["station_name"]))
+        ops = [s["operating_s"] for s in rep["stages"]]
+        check("hub operating time is live for the open shift (not 0)", all(o > 60 for o in ops), str([round(o) for o in ops]))
+
+        st, _r = call(demo.station_urls[2], "POST", "/api/v1/positions/p1/worker", {"worker_code": "NV004"})
+        check("worker hand-over on station 3 (no password)", st == 200, f"HTTP {st}")
+
+        # store and forward: kill the hub process, the other stations keep counting, then restart it
+        before = call(demo.station_urls[2], "GET", "/api/v1/state")[1]["positions"][0]["actual_qty"]
+        demo.kill_hub()
+        time.sleep(12)
+        mid = call(demo.station_urls[2], "GET", "/api/v1/state")[1]["positions"][0]["actual_qty"]
+        outbox = call(demo.station_urls[2], "GET", "/api/v1/line/status")[1]["outbox"]
+        check("station 3 keeps counting while the hub is down", mid > before and outbox > 0, f"{before} -> {mid}, outbox {outbox}")
+        demo.restart_hub()
+        demo.stop_sims()
+        own = {f"st{i + 1}": call(u, "GET", "/api/v1/state")[1]["positions"][0]["actual_qty"] for i, u in enumerate(demo.station_urls) if i > 0}
+        ok, got = False, {}
+        for _ in range(60):
+            time.sleep(1)
+            st, rep = demo.hub_call("GET", "/lines/lap_a/report")
+            if st == 200:
+                got = {x["station_id"]: x["actual_qty"] for x in rep["stages"]}
+                if all(got.get(k) == v for k, v in own.items()):
+                    ok = True
+                    break
+        check("after the hub is back every queued row arrives (hub == station counts)", ok, f"hub {got} / stations {own}")
+        left = call(demo.station_urls[2], "GET", "/api/v1/line/status")[1]["outbox"]
+        check("station outbox is drained once the hub acknowledged", left == 0, f"outbox {left}")
+
+        check("hand-over is in the hub report", rep["handovers"] >= 1 and any(w["worker_code"] == "NV004" for w in rep["workers"]),
+              f"handovers {rep['handovers']}")
+        t0 = time.time()
+        rq = urllib.request.Request(demo.hub + "/api/v1/hub/lines/lap_a/report.csv", headers={"X-Hub-Token": demo.hub_token})
+        csv_text = urllib.request.urlopen(rq, timeout=10).read().decode("utf-8-sig")
+        check("line CSV report downloads fast and lists the three stations", time.time() - t0 < 2.0 and all(f"Trạm {i}" in csv_text for i in (1, 2, 3)),
+              f"{(time.time() - t0) * 1000:.0f} ms")
+        logs = "".join((tmp / f"st{i}.log").read_text(errors="ignore") for i in (1, 2, 3))
+        check("no exception in any station log", "Traceback" not in logs, "" if "Traceback" not in logs else logs[logs.index("Traceback"):][:400])
+    finally:
+        demo.down()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _port_busy(port: int) -> bool:
+    with socket.socket() as sk:
+        return sk.connect_ex(("127.0.0.1", port)) == 0
+
+
 # --------------------------------------------------------------------------- main
-PARTS = {"env": part_env, "gpio": part_gpio, "evdev": part_evdev, "e2e": part_e2e, "perf": part_perf}
+PARTS = {"env": part_env, "gpio": part_gpio, "evdev": part_evdev, "e2e": part_e2e, "perf": part_perf, "line": part_line}
 
 
 def main() -> int:

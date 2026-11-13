@@ -10,7 +10,7 @@
 #   window [WxH]            open the UI in Chromium on the Pi's own screen (Wayland or X11, auto-detected)
 #   unwindow                close that Chromium
 #   shot [NAME]             screenshot of the Pi's screen (grim on Wayland) -> history/screens/NAME.png
-#   verify [part]           tools/pi_verify.py: env gpio evdev e2e perf all  (+ `verify ui`: UI on the real screen + screenshots)
+#   verify [part]           tools/pi_verify.py: env gpio evdev e2e perf line all  (+ `verify ui`: UI on the real screen + screenshots)
 #
 # This Pi is SHARED with other projects, so: own folder, own port (TAKT_PORT, default 8100), own venv, nothing system-wide
 # except apt packages that are missing. Lessons learned in S-DESK that are built in below:

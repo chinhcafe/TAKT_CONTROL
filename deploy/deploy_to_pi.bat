@@ -14,7 +14,7 @@ rem    deploy_to_pi.bat forget          forget the Pi's host key (after reinstal
 rem    deploy_to_pi.bat setup           push, then create the venv and install everything on the Pi (takt.sh setup)
 rem    deploy_to_pi.bat status          state of the Pi: versions, server, display, power
 rem    deploy_to_pi.bat test            push, then run the unit tests on the Pi (Python 3.11 check)
-rem    deploy_to_pi.bat verify [PART]   push, then run the Pi verification suite: env gpio evdev e2e perf ui all
+rem    deploy_to_pi.bat verify [PART]   push, then run the Pi verification suite: env gpio evdev e2e perf line ui all
 rem    deploy_to_pi.bat run             push, then start the demo backend on the Pi (random worker, fast clock) and open its screen
 rem    deploy_to_pi.bat stop            stop the backend and close the window on the Pi
 rem    deploy_to_pi.bat window [WxH]    open the UI on the Pi's own screen
