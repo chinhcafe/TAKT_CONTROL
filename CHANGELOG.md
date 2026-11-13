@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành
+## v0.1.0 (2026-11-13) - bản đầu tiên
 
 ### Thêm
 - **Dây chuyền / trạm / công nhân**: `line_name`, `station_name` do leader cài; danh sách công nhân theo vị trí (mã số + họ tên, thêm từng người một); bắt buộc chọn công nhân cho từng vị trí khi bắt đầu ca (`worker_required`, `unknown_worker`).
@@ -19,10 +19,7 @@
 ### Kiểm thử
 - 117 test đạt trên PC; 117 trên Raspberry Pi 400 thật (Python 3.11.2); GPIO thật, evdev + uinput thật, e2e 29/29.
 
-## 0.2.0 - Giai đoạn 2–5
+## Lịch sử phát triển trước bản đầu tiên
 
-Giao diện web realtime, cài đặt + mật khẩu, tổng kết/CSV/lịch sử, GPIO/evdev, lọc nhiễu thông minh, chế độ chờ, chỉ số vận hành/dừng, sàn/trần cycle, bộ mô phỏng ngẫu nhiên, hướng dẫn triển khai Pi.
-
-## 0.1.0 - Giai đoạn 0–1
-
-Engine lõi, SQLite, lớp tín hiệu, phục hồi mất điện, kiến trúc.
+- Giai đoạn 2–5: giao diện web realtime, cài đặt + mật khẩu, tổng kết/CSV/lịch sử, GPIO/evdev, lọc nhiễu thông minh, chế độ chờ, chỉ số vận hành/dừng, sàn/trần cycle, bộ mô phỏng ngẫu nhiên, hướng dẫn triển khai Pi.
+- Giai đoạn 0–1: engine lõi, SQLite, lớp tín hiệu, phục hồi mất điện, kiến trúc.

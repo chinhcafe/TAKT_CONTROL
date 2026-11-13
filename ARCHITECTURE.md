@@ -1,6 +1,6 @@
 # Giám sát Tact Time — Kiến trúc
 
-Trạng thái: **v0.3.0**. Chạy và kiểm thử trên PC bằng đồng hồ giả **và trên Raspberry Pi 400 thật** (117 test đạt trên Python 3.11, GPIO/evdev thật, e2e 29/29: xem `docs/PI_TEST_REPORT.md`). Báo cáo: `docs/REPORT.md`. Triển khai Pi: `docs/DEPLOY_PI.md`. Đề xuất cài đặt chung/thu thập cho cả dây chuyền (chỉ thảo luận): `docs/DE_XUAT_DAY_CHUYEN.md`.
+Trạng thái: **v0.1.0**. Chạy và kiểm thử trên PC bằng đồng hồ giả **và trên Raspberry Pi 400 thật** (117 test đạt trên Python 3.11, GPIO/evdev thật, e2e 29/29: xem `docs/PI_TEST_REPORT.md`). Báo cáo: `docs/REPORT.md`. Triển khai Pi: `docs/DEPLOY_PI.md`. Đề xuất cài đặt chung/thu thập cho cả dây chuyền (chỉ thảo luận): `docs/DE_XUAT_DAY_CHUYEN.md`.
 Quy ước: giao diện tiếng Việt; code, tên biến, comment tiếng Anh; tài liệu tiếng Việt.
 
 ## 1. Cấu trúc thư mục

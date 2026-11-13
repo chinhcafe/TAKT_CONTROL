@@ -1,6 +1,6 @@
 # Báo cáo kết quả — Giám sát Tact Time
 
-Ngày: 2026-11-13 · Bản: v0.3.0 · Gồm vòng 1 (engine, giao diện, cài đặt, tổng kết, lọc nhiễu, chế độ chờ) và **vòng 2** (dây chuyền/trạm/công nhân, đổi sản phẩm từng vị trí, giao diện compact, kiểm thử trên Raspberry Pi thật).
+Ngày: 2026-11-13 · Bản: v0.1.0 · Gồm vòng 1 (engine, giao diện, cài đặt, tổng kết, lọc nhiễu, chế độ chờ) và **vòng 2** (dây chuyền/trạm/công nhân, đổi sản phẩm từng vị trí, giao diện compact, kiểm thử trên Raspberry Pi thật).
 
 ## 1. Tóm tắt
 
