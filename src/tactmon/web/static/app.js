@@ -81,6 +81,7 @@
   async function api(method, path, body, opts) {
     const headers = { "Content-Type": "application/json" };
     if (opts && opts.admin) headers["X-Admin-Token"] = st.admin.token || "";
+    if (opts && opts.hub) headers["X-Hub-Token"] = opts.hub;
     let res;
     try {
       res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -141,6 +142,7 @@
         h("span", { id: "tb-station-w" }, h("span", { class: "k" }, t("top.station")), h("span", { class: "v", id: "tb-station" }, "—")),
         h("span", { id: "tb-shift-w" }, h("span", { class: "k" }, t("top.shift")), h("span", { class: "v", id: "tb-shift" }, "—")),
         h("span", { id: "tb-started-w" }, h("span", { class: "k" }, t("top.started")), h("span", { class: "v num", id: "tb-started" }, "—")),
+        h("span", { id: "tb-link-w", hidden: true }, h("span", { class: "k" }, t("line.link")), h("span", { class: "v", id: "tb-link" }, "—")),
         st.cfg && st.cfg.dev_mode ? h("span", { class: "badge-dev" }, t("app.devBadge")) : null),
       h("div", { class: "clock num", id: "tb-clock" }, "--:--:--"),
       h("div", { class: "icons" },
@@ -223,7 +225,8 @@
         h("div", { class: "p-name" }, pos.name),
         h("div", { class: "chip idle", "data-r": "chip" }, t("state.idle")),
         h("div", { class: "p-sub" },
-          h("div", { class: "kv" }, h("span", { class: "k" }, t("label.worker")), h("span", { class: "v", "data-r": "worker" }, "—")),
+          h("button", { class: "kv worker-btn", title: t("dlg.changeWorkerTitle"), "aria-label": t("dlg.changeWorkerTitle"), onclick: (ev) => { ev.stopPropagation(); openChangeWorker(pos.id); } },
+            h("span", { class: "k" }, t("label.worker")), h("span", { class: "v", "data-r": "worker" }, "—"), icon("swap")),
           h("div", { class: "kv" }, h("span", { class: "k" }, t("label.product")), h("span", { class: "v", "data-r": "product" }, "—")),
           h("div", { class: "kv" }, h("span", { class: "k" }, t("label.targetTact")), h("span", { class: "v blue num", "data-r": "tact" }, "—")))),
       h("div", { class: "hero", "data-level": "idle", "data-r": "hero" },
@@ -310,6 +313,12 @@
     setText($("#tb-clock"), st.tzFmt.format(now));
     setText($("#tb-line"), snap.line_name || "—");
     setText($("#tb-station"), snap.station_name || "—");
+    const ln = snap.line;
+    const linkW = $("#tb-link-w"); if (linkW) linkW.hidden = !(ln && ln.paired);
+    if (ln && ln.paired) {
+      const lk = $("#tb-link"); lk.className = "v " + (ln.connected ? "link-ok" : "link-bad");
+      setText(lk, ln.connected ? t("line.connected") : t("line.disconnected", { n: ln.outbox }));
+    }
     applyUiMode();
     setText($("#tb-shift"), snap.shift ? snap.shift.profile_name : t("top.noShift"));
     setText($("#tb-started"), snap.shift ? st.tzFmt.format(new Date(snap.shift.started_utc)).slice(0, 5) : "—");
@@ -507,14 +516,44 @@
 
   function posName(pid) { const p = st.cfg.positions.find((x) => x.id === pid); return p ? p.name : pid; }
 
+  function lineLocked() {
+    const ln = (st.snap && st.snap.line) || (st.cfg && st.cfg.line);
+    return !!(ln && ln.paired);
+  }
+  function lockPane(pane) {
+    pane.querySelectorAll("input,select,textarea,button").forEach((e) => { e.disabled = true; });
+    pane.prepend(h("p", { class: "hint warn" }, t("line.managedHint")));
+  }
+
+  async function openChangeWorker(pid) {
+    let roster;
+    try { roster = await api("GET", `/api/v1/workers?position_id=${encodeURIComponent(pid)}`); } catch (e) { toast(errText(e), true); return; }
+    const s = st.snap && st.snap.positions.find((x) => x.position_id === pid);
+    const cur = s ? s.worker_code : "";
+    openModal((d, close) => {
+      const list = h("div", { class: "choices", role: "radiogroup" }, ...roster.map((w) => h("button", {
+        class: "choice", role: "radio", "aria-checked": String(w.code === cur),
+        onclick: async () => {
+          if (w.code === cur) { close(); return; }
+          try { await api("POST", `/api/v1/positions/${pid}/worker`, { worker_code: w.code }); close(); toast(t("dlg.handoverDone", { name: w.name })); }
+          catch (e) { toast(errText(e), true); }
+        },
+      }, w.code === cur ? h("span", { class: "tag" }, t("dlg.currentWorker")) : null, h("span", { class: "c1" }, w.name), h("span", { class: "c2 num" }, w.code))));
+      add(d, h("h2", {}, t("dlg.changeWorkerTitle") + " – " + posName(pid)), h("p", { class: "hint" }, t("dlg.changeWorkerHint")),
+        roster.length ? list : h("p", { class: "hint" }, t("dlg.noWorkers")),
+        h("div", { class: "row" }, h("button", { class: "btn ghost", "data-autofocus": "1", onclick: close }, t("btn.cancel"))));
+    });
+  }
+
   async function openProductPicker(pid) {
     Sound.unlock();
     let products;
     try { products = await api("GET", "/api/v1/products"); } catch (e) { toast(errText(e), true); return; }
-    let chosen = null;
+    const lineCur = st.snap && st.snap.line && st.snap.line.paired && st.snap.line.mode === "flow" ? st.snap.line.current_product : null;
+    let chosen = lineCur && products.some((p) => p.code === lineCur) ? lineCur : null;  // flow line: the line's product is preselected
     openModal((d, close) => {
       const grid = h("div", { class: "choices", role: "radiogroup" });
-      const startBtn = h("button", { class: "btn primary", disabled: true, "data-autofocus": "1", onclick: go }, icon("play"), t("btn.start"));
+      const startBtn = h("button", { class: "btn primary", disabled: !chosen, "data-autofocus": "1", onclick: go }, icon("play"), t("btn.start"));
       async function go() {
         if (!chosen) return;
         try { await api("POST", `/api/v1/positions/${pid}/start`, { product_code: chosen }); close(); } catch (e) { toast(errText(e), true); }
@@ -523,7 +562,7 @@
         grid.replaceChildren(...products.map((p) => h("button", {
           class: "choice", role: "radio", "aria-checked": String(p.code === chosen),
           onclick: () => { chosen = p.code; startBtn.disabled = false; draw(); }, ondblclick: go,
-        }, p.code === st.lastProduct[pid] ? h("span", { class: "tag" }, t("dlg.lastProduct")) : null,
+        }, p.code === lineCur ? h("span", { class: "tag" }, t("line.lineProduct")) : (p.code === st.lastProduct[pid] ? h("span", { class: "tag" }, t("dlg.lastProduct")) : null),
           h("span", { class: "c1" }, p.code), h("span", { class: "c2" }, p.name), h("span", { class: "c2 num" }, `${t("label.targetTact")}: ${secs(p.target_tact_s, p.target_tact_s % 1 ? 1 : 0)}`))));
       };
       draw();
@@ -622,7 +661,9 @@
     const cards = s.positions.map((p) => {
       const diffCls = p.qty_diff >= 0 ? "good" : "bad";
       return h("div", { class: "sum-card" },
-        h("h3", {}, p.name, p.worker_name ? h("span", { class: "who" }, ` · ${t("label.worker")}: ${p.worker_code} · ${p.worker_name}`) : null),
+        h("h3", {}, p.name, p.workers && p.workers.length > 1
+          ? h("span", { class: "who" }, ` · ${t("label.worker")}: ` + p.workers.map((w) => `${w.worker_code} · ${w.worker_name} (${w.qty})`).join(" → "))
+          : (p.worker_name ? h("span", { class: "who" }, ` · ${t("label.worker")}: ${p.worker_code} · ${p.worker_name}`) : null)),
         h("div", { class: "kpis" },
           kpi(t("summary.actual"), num(p.actual_qty, 0)), kpi(t("summary.target"), num(p.target_qty, 0)),
           kpi(t("summary.diff"), signed(p.qty_diff, 0), diffCls),
@@ -703,7 +744,7 @@
     function showMain() {
       if (!st.admin.token) return showLogin();
       if (st.admin.mustChange) return showChange();
-      const tabs = ["products", "workers", "shifts", "alerts", "system", "ops", "history", "password"];
+      const tabs = ["products", "workers", "shifts", "alerts", "system", "line", "ops", "history", "password"];
       let cur = settingsTab || "products";
       const pane = h("div", { class: "pane" });
       const sess = h("div", { class: "sess" });
@@ -711,7 +752,10 @@
       const drawTabs = () => tabBar.replaceChildren(...tabs.map((k) => h("button", { class: "tab", role: "tab", "aria-selected": String(k === cur), onclick: () => { cur = k; settingsTab = k; drawTabs(); loadPane(); } }, t("admin.tabs." + k))));
       async function loadPane() {
         pane.replaceChildren();
-        try { await tabViews[cur](pane, { reload: loadPane, close: closeAll, toLogin: showLogin }); }
+        try {
+          await tabViews[cur](pane, { reload: loadPane, close: closeAll, toLogin: showLogin });
+          if (lineLocked() && (cur === "products" || cur === "shifts")) lockPane(pane);  // owned by the line hub
+        }
         catch (e) { if (e.code === "token_invalid") showLogin(t("admin.expired")); else add(pane, h("p", { class: "err" }, errText(e))); }
       }
       body.className = "stack";
@@ -782,7 +826,7 @@
           list.length ? h("div", { class: "tbl-scroll" }, h("table", { class: "t" },
             h("thead", {}, h("tr", {}, h("th", {}, t("admin.workers.code")), h("th", {}, t("admin.workers.name")), h("th", {}))),
             h("tbody", {}, ...list.map((w) => h("tr", {}, h("td", { class: "num" }, w.code), h("td", {}, w.name),
-              h("td", { class: "n" }, h("button", { class: "btn ghost small", onclick: async () => { try { await aa("DELETE", `/api/v1/admin/workers/${encodeURIComponent(cur)}/${encodeURIComponent(w.code)}`); draw(); } catch (e) { toast(errText(e), true); } } }, t("btn.delete")))))))) : h("p", { class: "hint" }, t("admin.workers.empty")),
+              h("td", { class: "n" }, w.source === "line" ? t("line.managedShort") : h("button", { class: "btn ghost small", onclick: async () => { try { await aa("DELETE", `/api/v1/admin/workers/${encodeURIComponent(cur)}/${encodeURIComponent(w.code)}`); draw(); } catch (e) { toast(errText(e), true); } } }, t("btn.delete")))))))) : h("p", { class: "hint" }, t("admin.workers.empty")),
           h("h3", {}, t("admin.workers.addTitle")),
           h("div", { class: "grid2" }, field(t("admin.workers.code"), code), field(t("admin.workers.name"), name)), msg,
           h("div", { class: "row" }, h("button", { class: "btn blue", onclick: addOne }, icon("plus"), t("btn.add"))));
@@ -830,7 +874,9 @@
       const snd = h("input", { type: "checkbox", checked: c.sound.enabled, style: "width:28px;height:28px" });
       const vol = inp("range", c.sound.volume, { min: "0", max: "1", step: "0.05" });
       const msg = h("p", { class: "err", hidden: true });
-      add(pane, h("h3", {}, t("admin.alerts.barTitle")),
+      const L = lineLocked();
+      if (L) [orange, red, of, rf, floor, ceil, policy].forEach((e) => { e.disabled = true; });
+      add(pane, L ? h("p", { class: "hint warn" }, t("line.managedHint")) : null, h("h3", {}, t("admin.alerts.barTitle")),
         h("div", { class: "grid2" }, field(t("admin.alerts.orange"), orange), field(t("admin.alerts.red"), red), field(t("admin.alerts.shortFrac"), of), field(t("admin.alerts.shortFracRed"), rf)),
         h("h3", {}, t("admin.alerts.limitsTitle")),
         h("p", { class: "hint" }, t("admin.alerts.limitsHint")),
@@ -842,8 +888,10 @@
         h("div", { class: "row" }, h("button", { class: "btn blue", onclick: async () => {
           try {
             await aa("PUT", "/api/v1/admin/settings", {
-              alerts: { orange_s: +orange.value, red_s: +red.value, orange_max_frac: +of.value / 100, red_max_frac: +rf.value / 100 },
-              limits: { floor_pct: +floor.value, ceiling_pct: +ceil.value, short_policy: policy.value },
+              ...(L ? {} : {
+                alerts: { orange_s: +orange.value, red_s: +red.value, orange_max_frac: +of.value / 100, red_max_frac: +rf.value / 100 },
+                limits: { floor_pct: +floor.value, ceiling_pct: +ceil.value, short_policy: policy.value },
+              }),
               sound: { enabled: snd.checked, volume: +vol.value },
             });
             await loadConfig(); toast(t("admin.saved"));
@@ -854,17 +902,19 @@
     async system(pane, ctx) {
       const c = await aa("GET", "/api/v1/admin/settings");
       const locked = !!(st.snap && st.snap.shift);
+      const L = lineLocked();
       const chOf = (pid) => Object.entries(c.channel_map).filter(([, p]) => p === pid).map(([ch]) => ch).join(", ");
       const rows = c.positions.map((p) => ({ id: p.id, name: inp("text", p.name, { disabled: locked }), deb: inp("number", p.debounce_s, { min: "0", step: "0.1", disabled: locked }), ch: inp("text", chOf(p.id), { disabled: locked }) }));
-      const lineName = inp("text", c.line_name, { maxlength: 60 }), stationName = inp("text", c.station_name, { maxlength: 60 });
+      const lineName = inp("text", c.line_name, { maxlength: 60, disabled: L }), stationName = inp("text", c.station_name, { maxlength: 60 });
       const chart = inp("number", c.chart_points, { min: "1", max: "5000" });
       const layout = h("select", {}, h("option", { value: "horizontal", selected: c.layout === "horizontal" }, t("admin.system.layoutH")), h("option", { value: "vertical", selected: c.layout === "vertical" }, t("admin.system.layoutV")));
-      const reasons = c.hold_reasons.map((r) => ({ code: inp("text", r.code), label: inp("text", r.label), note: h("input", { type: "checkbox", checked: r.requires_note, style: "width:24px;height:24px" }) }));
+      const reasons = c.hold_reasons.map((r) => ({ code: inp("text", r.code, { disabled: L }), label: inp("text", r.label, { disabled: L }), note: h("input", { type: "checkbox", checked: r.requires_note, disabled: L, style: "width:24px;height:24px" }) }));
       const msg = h("p", { class: "err", hidden: true });
       const rtab = h("tbody", {});
-      const drawReasons = () => rtab.replaceChildren(...reasons.map((r, i) => h("tr", {}, h("td", {}, r.code), h("td", {}, r.label), h("td", {}, r.note), h("td", {}, h("button", { class: "btn ghost small", onclick: () => { reasons.splice(i, 1); drawReasons(); } }, t("btn.delete"))))));
+      const drawReasons = () => rtab.replaceChildren(...reasons.map((r, i) => h("tr", {}, h("td", {}, r.code), h("td", {}, r.label), h("td", {}, r.note), h("td", {}, h("button", { class: "btn ghost small", disabled: L, onclick: () => { reasons.splice(i, 1); drawReasons(); } }, t("btn.delete"))))));
       drawReasons();
-      add(pane, h("h3", {}, t("admin.system.identity")),
+      add(pane, L ? h("p", { class: "hint warn" }, t("line.managedPartial")) : null,
+        h("h3", {}, t("admin.system.identity")),
         h("p", { class: "hint" }, t("admin.system.identityHint")),
         h("div", { class: "grid2" }, field(t("admin.system.lineName"), lineName), field(t("admin.system.stationName"), stationName)),
         locked ? h("p", { class: "hint" }, t("admin.system.lockedByShift")) : h("p", { class: "hint" }, t("admin.system.positionsHint")),
@@ -874,10 +924,14 @@
         h("div", { class: "grid2" }, field(t("admin.system.chartPoints"), chart), field(t("admin.system.layout"), layout)),
         h("h3", {}, t("admin.system.holdReasons")),
         h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, t("admin.system.reasonCode")), h("th", {}, t("admin.system.reasonLabel")), h("th", {}, t("admin.system.reasonNote")), h("th", {}))), rtab),
-        h("div", { class: "row", style: "justify-content:flex-start" }, h("button", { class: "btn ghost small", onclick: () => { reasons.push({ code: inp("text", "reason_" + (reasons.length + 1)), label: inp("text", ""), note: h("input", { type: "checkbox", style: "width:24px;height:24px" }) }); drawReasons(); } }, t("btn.add"))),
+        h("div", { class: "row", style: "justify-content:flex-start" }, h("button", { class: "btn ghost small", disabled: L, onclick: () => { reasons.push({ code: inp("text", "reason_" + (reasons.length + 1)), label: inp("text", ""), note: h("input", { type: "checkbox", style: "width:24px;height:24px" }) }); drawReasons(); } }, t("btn.add"))),
         msg,
         h("div", { class: "row" }, h("button", { class: "btn blue", onclick: async () => {
-          const patch = { line_name: lineName.value, station_name: stationName.value, chart_points: +chart.value, layout: layout.value, hold_reasons: reasons.map((r) => ({ code: r.code.value.trim(), label: r.label.value.trim(), requires_note: r.note.checked })) };
+          const patch = { station_name: stationName.value, chart_points: +chart.value, layout: layout.value };
+          if (!L) {  // while paired, the line name and the hold reasons belong to the line hub
+            patch.line_name = lineName.value;
+            patch.hold_reasons = reasons.map((r) => ({ code: r.code.value.trim(), label: r.label.value.trim(), requires_note: r.note.checked }));
+          }
           if (!locked) {
             patch.positions = rows.map((r) => ({ id: r.id, name: r.name.value, debounce_s: +r.deb.value }));
             const cm = {}; rows.forEach((r) => r.ch.value.split(",").map((x) => x.trim()).filter(Boolean).forEach((ch) => { cm[ch] = r.id; }));
@@ -886,6 +940,39 @@
           try { await aa("PUT", "/api/v1/admin/settings", patch); await loadConfig(); toast(t("admin.saved")); }
           catch (e) { if (e.code === "token_invalid") return ctx.toLogin(t("admin.expired")); msg.hidden = false; msg.textContent = errText(e); }
         } }, t("btn.save"))));
+    },
+
+    async line(pane, ctx) {
+      // this station's link to a line hub: pair with a code, see the state, unpair
+      const L = await api("GET", "/api/v1/line/status");
+      const msg = h("p", { class: "err", hidden: true });
+      const fail = (e) => { if (e.code === "token_invalid") return ctx.toLogin(t("admin.expired")); msg.hidden = false; msg.textContent = errText(e); };
+      const row = (k, v) => h("div", { class: "kv" }, h("span", { class: "k" }, k), h("span", { class: "v" }, v));
+      if (L.paired) {
+        add(pane, h("h3", {}, t("line.title")),
+          h("div", { class: "sum-card" },
+            row(t("line.lineName"), L.name || L.line_id), row(t("line.mode"), L.mode ? t("line.modes." + L.mode) : "—"),
+            row(t("line.currentProduct"), L.current_product ? `${L.current_product}${L.current_product_name ? " · " + L.current_product_name : ""}` : "—"),
+            row(t("line.hub"), L.hub_url), row(t("line.version"), String(L.version)),
+            row(t("line.link"), L.connected ? t("line.connected") : t("line.disconnected", { n: L.outbox })),
+            row(t("line.lastSync"), L.last_sync_utc ? st.tzFmt.format(new Date(L.last_sync_utc)) : "—"),
+            L.error ? h("p", { class: "err" }, L.error) : null),
+          h("p", { class: "hint" }, t("line.managedList")), msg,
+          h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: async () => { try { await aa("POST", "/api/v1/admin/line/unpair"); await loadConfig(); ctx.reload(); } catch (e) { fail(e); } } }, t("line.unpair"))));
+      } else {
+        const url = inp("text", st.cfg.hub_enabled ? `http://127.0.0.1:${location.port || 80}` : "", { placeholder: "http://192.168.1.10:8000", "aria-label": t("line.hubAddress") });
+        const code = inp("text", "", { maxlength: 16, placeholder: "9F3A12CC", "aria-label": t("line.code") });
+        add(pane, h("h3", {}, t("line.title")), h("p", { class: "hint" }, t("line.notPaired")),
+          h("p", { class: "hint" }, t("line.pairHelp")),
+          h("div", { class: "grid2" }, field(t("line.hubAddress"), url), field(t("line.code"), code)), msg,
+          h("div", { class: "row" }, h("button", { class: "btn blue", onclick: async () => {
+            try { await aa("POST", "/api/v1/admin/line/pair", { hub_url: url.value, code: code.value.trim() }); toast(t("line.pairedOk")); await loadConfig(); ctx.reload(); } catch (e) { fail(e); }
+          } }, t("line.pair"))));
+      }
+      if (st.cfg.hub_enabled) {
+        add(pane, h("h3", {}, t("line.hubTitle")), h("p", { class: "hint" }, t("line.hubHint")),
+          h("div", { class: "row", style: "justify-content:flex-start" }, h("button", { class: "btn blue", onclick: () => window.HubUI && window.HubUI.open() }, t("line.openHub"))));
+      }
     },
 
     async ops(pane) {
@@ -964,6 +1051,10 @@
       const ageH = (Date.parse(st.snap.now_utc) - Date.parse(st.snap.shift.started_utc)) / 3.6e6;
       if (ageH > 14) items.push(h("div", { class: "banner warn" }, t("app.longShift", { h: Math.floor(ageH) })));
     }
+    const ln = st.snap && st.snap.line;
+    if (ln && ln.paired && ln.mode === "flow" && ln.current_product) {
+      items.push(h("div", { class: "banner line" }, t("line.flowBanner", { product: `${ln.current_product}${ln.current_product_name ? " · " + ln.current_product_name : ""}` })));
+    }
     const key = items.map((i) => i.textContent).join("|");
     if (root.dataset.k !== key) { root.dataset.k = key; root.replaceChildren(...items); }
   }
@@ -1013,5 +1104,6 @@
       } catch (e) { /* offline banner handles it */ }
     }, 3000);
   }
+  window.TactUI = { h, add, t, api, toast, errText, openModal, num, secs, dur, signed, mmss, icon, field, inp, V, st };
   boot();
 })();
