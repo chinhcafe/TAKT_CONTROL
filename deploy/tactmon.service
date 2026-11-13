@@ -1,0 +1,23 @@
+# /etc/systemd/system/tactmon.service
+# Backend only: counts products and serves the UI even if no window is open.
+[Unit]
+Description=Tact time monitor (backend)
+# time-sync: the Pi has no RTC, so wait for NTP before opening a shift on a wrong clock
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+
+[Service]
+Type=simple
+User=tactmon
+Group=tactmon
+# gpio: /dev/gpiochip*   input: /dev/input/* (USB foot switch)
+SupplementaryGroups=gpio input
+WorkingDirectory=/opt/tactmon
+ExecStart=/opt/tactmon/.venv/bin/python -m tactmon --config /opt/tactmon/config/config.yaml
+Restart=always
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+# SD-card friendly: logs go to the journal (volatile by default on Pi OS)
+
+[Install]
+WantedBy=multi-user.target

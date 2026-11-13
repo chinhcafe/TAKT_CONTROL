@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Tact Monitor window
+Comment=Opens the tact time monitor window at login (the backend runs as a systemd service)
+# Waits for the backend, then opens the pywebview window (falls back to Chromium --app + wmctrl).
+Exec=/opt/tactmon/.venv/bin/python -m tactmon.window_client --url http://127.0.0.1:8000
+X-GNOME-Autostart-enabled=true
