@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Tact-time monitor for production stations, running on a Raspberry Pi 400 (Pi OS Bookworm 64-bit), developed and tested on a Windows PC first. One Pi manages 1..N "positions"; each completion signal (GPIO / USB button / simulated) is counted against a target tact. UI text is **Vietnamese**; code, identifiers and comments are **English**. Design, decisions and the assumptions made on the owner's behalf: `ARCHITECTURE.md` (Vietnamese) — read it before changing behaviour. Pi deployment: `docs/DEPLOY_PI.md`. Latest result report: `docs/REPORT.md`.
+
+## Commands
+
+Windows dev machine; bare `python` is the Microsoft Store shim, use the venv (Python 3.14 on PC, code must stay valid for 3.11 on the Pi).
+
+```
+py -3.14 -m venv .venv
+.venv\Scripts\python -m pip install -e .[web,dev]
+.venv\Scripts\python -m pytest -q                                   # whole suite (~25 s; test_simulator.py is the slow part)
+.venv\Scripts\python -m pytest tests/test_hold_noise.py::test_short_signal_is_rejected_and_does_not_reset_the_timer -q   # one test
+.venv\Scripts\python -m tactmon --config config/demo.yaml --db data/demo.db --sim-speed 30 --sim-start 11:44 --random-sim   # live demo on :8000 (dev mode, random worker, fast clock)
+.venv\Scripts\python scripts\simulate_shift.py --seed 7             # virtual 8 h shift through the whole stack, prints a report
+.venv\Scripts\python scripts\screenshots.py                         # re-shoot docs/screenshots (Edge via Playwright, temp DB)
+deploy\deploy_to_pi.bat setup | test | verify all | verify ui      # real Raspberry Pi over SSH (target in deploy/pi_target.ini, not committed)
+```
+
+## Architecture (the part that needs several files to see)
+
+Dependency direction is one-way: `core` ← `storage`, `signals` ← `service` ← `web`. `src/tactmon/core/` is pure (no I/O, no threads, no DB, no UI) and must stay that way.
+
+* **Time model** (`core/clock.py`, `core/breaks.py`): everything is an `Instant(mono, utc)`. Durations come from the monotonic clock; wall-clock UTC only locates a span on the day timeline (which break windows apply) and is stamped on records. `BreakSchedule.effective_seconds` = monotonic span minus overlap with break windows (local time-of-day, may cross midnight, adjacent windows merge). Tests inject `FakeClock`; never call `time`/`datetime.now` inside `core`. `ScaledClock` is dev-only (demo).
+* **Engine** (`core/position.py`, `core/shift.py`): `PositionEngine` state machine IDLE / RUNNING / HOLD. Every public call first runs `_accrue(now)`, adding *effective* seconds in small increments to exactly one bucket (running, hold, or the changeover/idle gap), so results do not depend on tick frequency. Only running time raises the cumulative target `floor(Σ run_effective / run_target_tact)`. Mutating methods do not touch the DB: they **return records** (`CycleRecord`, `RunOpened/Closed`, `HoldOpened/Closed`, `GapClosed`) that the service layer persists.
+* **Noise / plausibility** (`core/limits.py`, `PositionEngine.signal`): filter order = not started → on hold → on break → hard debounce → cycle floor. A signal below `floor_pct` of the target tact is rejected as noise WITHOUT resetting the cycle timer (so the real signal still measures from the true boundary); the first cycle after Start is only flagged, never rejected. Cycles above `ceiling_pct` are counted but flagged. Flagged cycles are excluded from the "worker cycle" mean.
+* **Persistence** (`storage/`): stdlib sqlite3, forward-only migrations in `schema.py` (comments are stripped before splitting on `;`). `events` is an append-only log with a station-wide `seq` cursor; an undo is a new `undo` row pointing at `ref_uuid`, never an update. Runs copy the product fields. `core/summary.py` rebuilds every end-of-shift number from stored rows (a test checks it equals the live engine numbers).
+* **Controller** (`service/controller.py`): the only entry point for UI/API/signal threads. One RLock; every mutation = engine call + persist + checkpoint in one transaction. Crash recovery: an open shift found at start-up waits for resume/discard (signals not counted meanwhile); outage time is never counted; discard closes the shift at `last_seen_utc`. Also owns manager-editable "tunables": YAML defaults overridden by the `settings` table (`config.apply_tunables` validates on a copy, then commits).
+* **Web** (`web/app.py` + `web/static/`): FastAPI REST `/api/v1`, WebSocket snapshots, vanilla-JS UI (no CDN). Admin endpoints verify `X-Admin-Token` on the server (`service/auth.py`: scrypt, forced first-run password change, 5 failures → 30 s lock, 120 s idle expiry). The browser extrapolates clocks between pushes using the snapshot `rate`. Always-on-top is a handshake: the desktop window client (`launcher.py`) heartbeats `/api/v1/window/client` and applies the desired state.
+* **Signals** (`signals/`): `SignalSource` emits `SignalEvent(channel_id, Instant)` stamped at the hardware edge; channel→position map comes from config. `GpioSource` (gpiozero+lgpio, active-low, falling edge) and `EvdevSource` (grabbed USB device) import their libraries lazily and are tested with fake devices. `devsim.py` is the random worker used by tests, demo and report.
+
+* **Traceability** (schema v3): the controller keeps a per-shift context (line, station, worker per position) and `Repository.apply(records, ctx)` copies it onto every `events`/`runs`/`holds` row, so the central collector needs no joins and roster/name edits never rewrite history. Shifts cannot start without a worker per position (`require_worker`, default true; tests set it false).
+* **UI modes**: `body[data-ui="compact"|"full"]` (default compact, only on the operating screen; dialogs are always full). The browser reports the mode to `/api/v1/window/mode` and the window client resizes the window. Tile labels have a full and a short variant (`labelShort`).
+* **Pi testing** (`deploy/deploy_to_pi.bat`, `deploy/takt.sh`, `tools/pi_verify.py`): the Pi is SHARED with S-DESK (own folder, venv, port 8100). Always `cd` into the project before running python on the Pi (`~/socket.py` shadows the stdlib from the home folder); venv uses `--system-site-packages` (apt's lgpio/evdev) so `websockets>=13` must be a declared dependency.
+
+## Conventions
+
+* Every UI string lives in `web/static/strings.vi.js`; the backend returns stable codes (`not_started`, `hold_reason_required`, ...), never Vietnamese sentences (hold-reason labels and encouragement lines are *data*: config / `messages.json`).
+* Engine logic changes need a pytest case with `FakeClock`. Required scenarios: breaks across midnight, product change mid-shift, signals while on break / not started, late signals, debounce, restart recovery (also while on hold).
+* UI work follows the owner's `ui-design-direction` skill: one hero per screen, role-based type scale (floor 12 px), one colour = one meaning, nothing clipped, then screenshot at 1000×640 / 1366×768 / 1920×1080 and read the images.
+* Hardware note: GPIO tolerates 3.3 V only; 12/24 V factory signals need an optocoupler/relay.
+* `graphify-out/` (knowledge graph) is generated; query it with `/graphify query "..."` and refresh with `/graphify . --update`.

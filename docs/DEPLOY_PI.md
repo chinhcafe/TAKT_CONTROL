@@ -1,0 +1,130 @@
+# Triển khai lên Raspberry Pi 400
+
+Mục tiêu: Raspberry Pi OS **Bookworm 64-bit**; backend tự chạy khi bật nguồn (systemd), cửa sổ giao diện tự mở khi đăng nhập màn hình.
+
+## 0. Chuẩn bị phần cứng (đọc trước khi nối dây)
+
+> **GPIO của Pi chỉ chịu 3,3 V.** Tín hiệu hoàn thành của nhà máy thường là 12 V hoặc 24 V: bắt buộc đi qua **optocoupler** (ví dụ PC817 + điện trở hạn dòng) hoặc **relay** để ra tiếp điểm khô. Nối trực tiếp 12/24 V vào chân GPIO sẽ làm hỏng Pi.
+
+* Kiểu nối mặc định (`GpioSource`): tiếp điểm giữa **chân GPIO** và **GND**, điện trở kéo lên (pull-up) bên trong Pi, phần mềm bắt **cạnh xuống** (tiếp điểm đóng).
+* Chống nhiễu: cáp dài trong xưởng cần dây xoắn đôi/bọc chống nhiễu; có thể thêm tụ 100 nF song song tiếp điểm. Phần mềm lọc thêm 3 lớp: `bounce_time` (gpiozero), `debounce_s` (khoảng tối thiểu giữa 2 tín hiệu), sàn cycle (`limits.floor_pct`).
+* Nút/footswitch USB giả lập bàn phím: dùng `EvdevSource` (mục 4).
+
+## 0b. Thử nhanh từ máy Windows (không cài hệ thống): `deploy_to_pi.bat`
+
+Để thử và phát triển trên Pi (nhất là Pi dùng chung với dự án khác), dùng bộ công cụ chép mã qua SSH, cùng cách với S-DESK. Mã nằm trong `~/TAKT_CONTROL`, venv riêng, cổng 8100, không đụng hệ thống ngoài việc `apt` cài gói còn thiếu:
+
+```bat
+deploy\deploy_to_pi.bat host pi@<địa-chỉ-Pi>   :: một lần (ghi deploy\pi_target.ini, không commit)
+deploy\deploy_to_pi.bat key                    :: một lần: cài khóa SSH, khỏi nhập mật khẩu
+deploy\deploy_to_pi.bat setup                  :: chép mã + tạo venv (system-site-packages) + cài ứng dụng
+deploy\deploy_to_pi.bat test                   :: pytest trên Pi (kiểm tra Python 3.11 thật)
+deploy\deploy_to_pi.bat verify all             :: env, gpio (cạnh thật qua pinctrl), evdev (uinput), e2e, perf
+deploy\deploy_to_pi.bat verify ui              :: mở giao diện trên màn hình Pi, chụp ảnh (grim)
+deploy\deploy_to_pi.bat run | stop | window | shot | logs | fetch | shell
+```
+Mỗi lệnh chép mã mới trước. Bẫy đã gặp và đã được công cụ xử lý: `~/socket.py` che thư viện chuẩn nếu chạy python ở thư mục home (luôn `cd` vào dự án), CRLF trong script, `/usr/sbin` không có trong PATH qua SSH, `websockets` cũ của Debian (đã khai báo `websockets>=13`). Chi tiết và kết quả: [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
+
+## 1. Cài đặt tự động
+
+Chép thư mục dự án lên Pi (USB, `scp`, hoặc `git clone`), rồi:
+
+```bash
+cd tactmon
+sudo bash deploy/install_pi.sh
+```
+
+Script: cài gói apt (`python3-lgpio`, `python3-evdev`, `python3-gi`, `gir1.2-webkit2-4.1`, `wmctrl`, `chromium-browser`…), tạo user hệ thống `tactmon` (nhóm `gpio`, `input`), chép ứng dụng vào `/opt/tactmon`, tạo venv `--system-site-packages`, cài ứng dụng, bật dịch vụ `tactmon.service`, và đặt autostart cửa sổ cho user màn hình. Chạy lại script an toàn: nó giữ `config/config.yaml` và `data/`.
+
+## 2. Cấu hình
+
+Sửa `/opt/tactmon/config/config.yaml` (mẫu có chú thích đầy đủ: `config/config.example.yaml`). Tối thiểu:
+
+```yaml
+station_id: tram-lap-01           # duy nhất cho mỗi Pi
+positions:
+  - { id: p1, name: "Vị trí 1" }
+  - { id: p2, name: "Vị trí 2" }  # bỏ nếu chỉ có 1 vị trí
+signals:
+  source: gpio
+  channel_map: { ch1: p1, ch2: p2 }
+  gpio:
+    bounce_time: 0.05
+    channels: { ch1: 17, ch2: 27 }  # số chân theo BCM
+```
+
+Sau khi sửa: `sudo systemctl restart tactmon`. Xem nhật ký: `journalctl -u tactmon -f`.
+
+Các giá trị quản lý chỉnh trên giao diện (Cài đặt) được lưu trong cơ sở dữ liệu và **ghi đè** giá trị trong file.
+
+## 3. Ghim cửa sổ lên trên (always-on-top) và Wayland
+
+Bookworm mặc định dùng **Wayland (labwc)**: ứng dụng không tự ghim được cửa sổ của chính nó. Để nút ghim hoạt động, chuyển Pi sang **X11**:
+
+```
+sudo raspi-config  →  Advanced Options  →  Wayland  →  X11   (khởi động lại)
+```
+
+Cửa sổ chạy bằng `python -m tactmon.window_client` (pywebview/GTK; nếu thiếu pywebview thì dự phòng Chromium `--app` + `wmctrl`). Nó gửi cho backend mỗi giây một nhịp "tôi ghim được / không" nên giao diện biết có bật nút ghim hay không. Dưới Wayland nút ghim bị làm mờ kèm giải thích; mọi tính năng khác vẫn dùng bình thường.
+
+> Mục này **chưa được thử trên Pi thật** trong giai đoạn phát triển (làm trên PC Windows). Hãy kiểm tra: (1) nút ghim bật/tắt đúng, (2) cửa sổ vẫn kéo/thu nhỏ/đổi kích thước được, (3) tiếng bíp phát sau lần chạm đầu tiên.
+
+## 4. USB footswitch / nút bấm giả lập bàn phím
+
+```bash
+ls -l /dev/input/by-id/        # tìm thiết bị, ví dụ usb-PCsensor_FootSwitch-event-kbd
+```
+
+```yaml
+signals:
+  source: evdev
+  channel_map: { ch1: p1 }
+  evdev:
+    device: /dev/input/by-id/usb-PCsensor_FootSwitch-event-kbd   # hoặc "name:FootSwitch"
+    grab: true                    # độc quyền: phím không lọt vào ứng dụng khác
+    keys: { KEY_A: ch1 }          # xem mã phím: sudo evtest
+```
+
+Dịch vụ chạy bằng user có nhóm `input` (script đã thêm). Rút/cắm lại thiết bị: phần mềm tự kết nối lại sau ~2 giây.
+
+## 5. Giờ hệ thống (Pi không có RTC)
+
+Pi không có pin đồng hồ: khi mới bật nguồn mà chưa có mạng, giờ có thể sai cho tới khi NTP đồng bộ.
+
+* **Số lượng, tact, thời gian hiệu dụng không bị ảnh hưởng** (đo bằng đồng hồ monotonic).
+* Giờ nghỉ và dấu thời gian trong CSV phụ thuộc giờ treo tường. Dịch vụ khai báo `After=time-sync.target`; nếu sau khi khởi động lại giờ nhỏ hơn lần chạy trước, hộp thoại phục hồi ca hiện cảnh báo "giờ máy có thể chưa đồng bộ".
+* Nếu nhà máy không có mạng: gắn module RTC DS3231 (`dtoverlay=i2c-rtc,ds3231` trong `/boot/firmware/config.txt`) hoặc đặt giờ bằng `sudo timedatectl set-time` mỗi sáng trước khi bắt đầu ca.
+
+## 6. Mất điện
+
+Trạng thái ca được lưu liên tục (mỗi thao tác và mỗi `heartbeat_s` = 5 giây). Khi có điện lại, màn hình hỏi **Tiếp tục ca** hoặc **Kết thúc ca**; khoảng gián đoạn không tính vào mục tiêu. Tối đa mất khoảng 5 giây sổ sách. Tín hiệu đến trong lúc hộp thoại đang chờ **không** được đếm. Nên dùng thẻ nhớ chất lượng cao hoặc SSD USB và tắt máy bằng nút nguồn có UPS nếu có thể (SQLite chế độ WAL chịu được mất điện nhưng thẻ SD kém có thể hỏng).
+
+## 7. Mật khẩu quản lý
+
+Lần đầu: mật khẩu mặc định **admin** → ứng dụng **bắt buộc đổi** ngay (≥ 6 ký tự, khác `admin`). Sai 5 lần khóa 30 giây; mở khóa tự hết hạn sau 2 phút không thao tác. Mật khẩu lưu dạng băm scrypt. Quên mật khẩu: dừng dịch vụ, rồi
+
+```bash
+sqlite3 /opt/tactmon/data/tactmon.db "DELETE FROM meta WHERE key LIKE 'admin_%';"
+sudo systemctl start tactmon        # trở về admin / bắt buộc đổi
+```
+
+## 8. Âm thanh
+
+Bíp tạo bằng WebAudio (không cần file âm thanh). Cắm loa/tai nghe vào Pi và chọn đầu ra mặc định trong menu âm lượng. Trình duyệt chỉ cho phát âm thanh sau cú chạm/phím đầu tiên (luôn có: "Bắt đầu ca", "Start"…). Chromium chạy với `--autoplay-policy=no-user-gesture-required`.
+
+## 9. Kiểm tra nhanh sau khi cài
+
+```bash
+systemctl status tactmon              # active (running)
+curl -s localhost:8000/api/v1/config  # trả JSON
+sudo evtest                           # (nếu dùng footswitch) bấm thử, thấy KEY_...
+journalctl -u tactmon -n 50
+```
+
+Bấm tín hiệu thật khi **chưa** có ca: nhật ký ghi "signal on ch1 ignored: no open shift" (bình thường). Bắt đầu ca, chọn sản phẩm, Start, bấm tín hiệu: số lượng tăng 1.
+
+## 10. Dữ liệu và xuất CSV
+
+* Cơ sở dữ liệu: `/opt/tactmon/data/tactmon.db` (SQLite). Sao lưu bằng cách chép file khi dịch vụ tắt, hoặc `sqlite3 tactmon.db ".backup backup.db"` khi đang chạy.
+* CSV tự xuất cuối ca vào `/opt/tactmon/data/exports/` (`*_cycles.csv`, `*_summary.csv`, mã hóa UTF-8 BOM để Excel đọc đúng tiếng Việt).
+* Chuẩn bị cho trạm tập trung (chưa cài): `GET /api/v1/events?after_seq=N` trả sự kiện theo con trỏ `seq`, mọi giờ ISO-8601 UTC, kèm `station_id`.
