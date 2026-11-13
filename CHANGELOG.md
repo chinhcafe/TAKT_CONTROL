@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành - dây chuyền và hub
+## v0.2.0 (2026-11-13) - dây chuyền và hub
 
 ### Thêm
 - **Dây chuyền nhiều trạm**: một trạm làm hub (`--hub`, `hub.enabled`); trạm ghép bằng mã dùng một lần; cài đặt chung của chuyền (tên, sản phẩm + tact, ca + giờ nghỉ, công nhân, nguyên nhân chờ, ngưỡng cảnh báo, sàn/trần) do leader khai báo ở hub và bị khóa ở trạm; kiểu nối tiếp (một takt) hoặc độc lập; một leader quản lý nhiều chuyền.
