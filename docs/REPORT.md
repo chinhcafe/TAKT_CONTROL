@@ -9,7 +9,7 @@ Ngày: 2026-11-13 · Bản: v0.2.0 · Gồm vòng 1 (engine, giao diện, cài �
 | Kiểm thử tự động trên PC | **135 test đạt** (~27 s) |
 | Kiểm thử trên **Raspberry Pi 400 thật** (Python 3.11.2) | 135/135 test đạt; GPIO thật, evdev thật, e2e 29/29, hiệu năng, **dây chuyền 3 tiến trình 15/15**, giao diện trên màn hình thật: xem [PI_TEST_REPORT.md](PI_TEST_REPORT.md) |
 | Ca mô phỏng ngẫu nhiên 8 giờ | engine = log, các nhóm thời gian cộng đúng: xem mục 4 |
-| Công cụ triển khai Pi | `deploy\deploy_to_pi.bat` + `deploy/takt.sh` + `tools/pi_verify.py` |
+| Công cụ triển khai Pi | `deploy\windows\deploy_to_pi.bat` + `deploy/pi/takt.sh` + `tools/pi_verify.py` |
 | Chưa kiểm chứng | pywebview/ghim cửa sổ (cần X11), WebAudio ra loa, cảm biến/cáp thật, tự chạy sau reboot Pi, **dây chuyền nhiều Pi thật qua LAN** (mới thử nhiều tiến trình trên một máy) |
 
 ## 2. Vòng 2: đối chiếu từng yêu cầu

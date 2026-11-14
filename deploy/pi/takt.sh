@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command tool for the Raspberry Pi test/dev copy of the tact monitor (lives in ~/TAKT_CONTROL).
-# Run it from anywhere:  bash ~/TAKT_CONTROL/deploy/takt.sh <command>     (from Windows: deploy\deploy_to_pi.bat takt <command>)
+# Run it from anywhere:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh <command>     (from Windows: deploy\windows\deploy_to_pi.bat takt <command>)
 #
 #   setup [--no-apt]        create .venv (sees the apt packages), install the app + test tools. Safe to repeat.
 #   status                  versions, venv, running server, display session, GPIO/evdev libraries, free port
@@ -19,7 +19,7 @@
 #  * /usr/sbin is not in PATH over ssh; the venv must see apt's python3-lgpio / evdev (--system-site-packages)
 #  * on the Wayland desktop (labwc) set WAYLAND_DISPLAY and XDG_RUNTIME_DIR by hand; unset DISPLAY for Wayland clients
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 ROOT="$(pwd)"
 export PATH="$PATH:/usr/sbin:/sbin"
 export PYTHONSAFEPATH=1                   # never put the current directory first on sys.path
@@ -34,7 +34,7 @@ say() { printf '\033[1m%s\033[0m\n' "$*"; }
 need_venv() { [ -x "$PY" ] || { echo "No .venv yet: run  takt.sh setup"; exit 1; }; }
 
 fix_crlf() { # a CRLF shebang line makes bash say "bad interpreter"
-  grep -l $'\r' deploy/*.sh 2>/dev/null | while read -r f; do sed -i 's/\r$//' "$f"; echo "fixed CRLF in $f"; done || true
+  grep -l $'\r' deploy/pi/*.sh 2>/dev/null | while read -r f; do sed -i 's/\r$//' "$f"; echo "fixed CRLF in $f"; done || true
 }
 
 cmd_setup() {

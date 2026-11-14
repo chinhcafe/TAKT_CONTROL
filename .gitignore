@@ -5,6 +5,8 @@ __pycache__/
 data/
 config/config.yaml
 graphify-out/
-deploy/pi_target.ini
+deploy/windows/pi_target.ini
 history/
+dist/
+build/
 *.egg-info/

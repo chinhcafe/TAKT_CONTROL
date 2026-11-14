@@ -2,7 +2,7 @@
 
 Ngày: 2026-11-13. Thiết bị: **Raspberry Pi 400 Rev 1.1**, Raspberry Pi OS **Bookworm 64-bit**, kernel 6.12 (aarch64), **Python 3.11.2**, 4 GB RAM, màn hình HDMI 1920×1080, desktop Wayland (labwc). Pi này dùng chung với dự án S-DESK: ứng dụng nằm trong thư mục riêng `~/TAKT_CONTROL`, venv riêng, cổng 8100, không đụng tới thứ khác (chỉ `apt` cài thêm khi thiếu gói).
 
-Cách làm: `deploy\deploy_to_pi.bat` (chép mã qua `tar | ssh`, cùng cách S-DESK) rồi `takt.sh setup|test|verify` chạy trên Pi. Mọi lệnh dưới đây chạy lại được: xem mục 5.
+Cách làm: `deploy\windows\deploy_to_pi.bat` (chép mã qua `tar | ssh`, cùng cách S-DESK) rồi `takt.sh setup|test|verify` chạy trên Pi. Mọi lệnh dưới đây chạy lại được: xem mục 5.
 
 ## 1. Kết quả
 
@@ -49,11 +49,11 @@ Cách làm: `deploy\deploy_to_pi.bat` (chép mã qua `tar | ssh`, cùng cách S-
 ## 5. Chạy lại
 
 ```bat
-deploy\deploy_to_pi.bat host pi@<địa-chỉ-Pi>   :: một lần
-deploy\deploy_to_pi.bat key                    :: một lần, khỏi nhập mật khẩu
-deploy\deploy_to_pi.bat setup                  :: venv + gói
-deploy\deploy_to_pi.bat test                   :: pytest trên Pi
-deploy\deploy_to_pi.bat verify all             :: env, gpio, evdev, e2e, perf, line  (verify ui: màn hình thật)
-deploy\deploy_to_pi.bat verify line            :: chỉ dây chuyền (hub + 3 trạm)
-deploy\deploy_to_pi.bat fetch                  :: lấy báo cáo về history\pi_verify\
+deploy\windows\deploy_to_pi.bat host pi@<địa-chỉ-Pi>   :: một lần
+deploy\windows\deploy_to_pi.bat key                    :: một lần, khỏi nhập mật khẩu
+deploy\windows\deploy_to_pi.bat setup                  :: venv + gói
+deploy\windows\deploy_to_pi.bat test                   :: pytest trên Pi
+deploy\windows\deploy_to_pi.bat verify all             :: env, gpio, evdev, e2e, perf, line  (verify ui: màn hình thật)
+deploy\windows\deploy_to_pi.bat verify line            :: chỉ dây chuyền (hub + 3 trạm)
+deploy\windows\deploy_to_pi.bat fetch                  :: lấy báo cáo về history\pi_verify\
 ```

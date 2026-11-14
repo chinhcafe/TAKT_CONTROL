@@ -58,7 +58,7 @@ def free_port() -> int:
 
 def is_pi() -> bool:
     try:
-        return "Raspberry Pi" in Path("/proc/device-tree/model").read_text(errors="ignore")
+        return "Raspberry Pi" in Path("/proc/device-tree/model").read_text(errors="ignore")  # portable: ok (OSError on Windows)
     except OSError:
         return False
 
@@ -66,7 +66,7 @@ def is_pi() -> bool:
 # --------------------------------------------------------------------------- env
 def part_env(args) -> None:
     print("== env")
-    model = Path("/proc/device-tree/model").read_text(errors="ignore").strip("\x00\n ") if is_pi() else platform.platform()
+    model = Path("/proc/device-tree/model").read_text(errors="ignore").strip("\x00\n ") if is_pi() else platform.platform()  # portable: ok (is_pi() guards it)
     check("machine", True, f"{model}; python {platform.python_version()}; {platform.machine()}")
     check("python >= 3.11", sys.version_info >= (3, 11), platform.python_version())
     for mod in ("fastapi", "uvicorn", "yaml", "pydantic", "sqlite3"):
@@ -360,7 +360,7 @@ def part_e2e(args) -> None:
 
 def _rss_mb(pid: int) -> int | None:
     try:
-        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():  # portable: ok (OSError -> None on Windows)
             if line.startswith("VmRSS"):
                 return int(line.split()[1]) // 1024
     except OSError:

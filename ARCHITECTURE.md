@@ -9,7 +9,8 @@ Quy ước: giao diện tiếng Việt; code, tên biến, comment tiếng Anh; 
 TACK_CONTROL/
   ARCHITECTURE.md  CLAUDE.md  pyproject.toml
   config/    config.example.yaml (mọi tham số có mặc định + chú thích)  demo.yaml  demo_line.yaml (dây chuyền thử)  messages.json
-  deploy/    tactmon.service  tactmon-window.desktop  install_pi.sh (cài thật, /opt)
+  deploy/    windows/ deploy_to_pi.bat (đẩy mã, chạy lệnh trên Pi qua SSH)
+             pi/      takt.sh (gom lệnh trên Pi), install_pi.sh (cài thật, /opt), tactmon.service, tactmon-window.desktop
              deploy_to_pi.bat + takt.sh (Windows -> Pi: chép mã, setup, test, verify, mở cửa sổ trên màn hình Pi)
   tools/     pi_verify.py (kiểm thử trên Pi thật: env, gpio, evdev, e2e, perf, line)  line_demo.py (hub + N trạm là các tiến trình riêng)
   docs/      DEPLOY_PI.md  PI_TEST_REPORT.md  REPORT.md  DE_XUAT_DAY_CHUYEN.md  screenshots/  pi_test/
@@ -209,6 +210,6 @@ py -3.14 -m venv .venv && .venv\Scripts\python -m pip install -e .[web,dev]
 .venv\Scripts\python -m tactmon --config config/demo.yaml --db data/demo.db --sim-speed 30 --sim-start 11:44 --random-sim
 .venv\Scripts\python scripts\screenshots.py             # chụp lại docs/screenshots
 .venv\Scripts\python tools\line_demo.py --keep           # hub + 3 trạm, mỗi trạm một tiến trình (http://127.0.0.1:8800, admin / hub-admin-demo-1)
-deploy\deploy_to_pi.bat setup | test | verify all | verify line   # trên Raspberry Pi thật (xem docs/PI_TEST_REPORT.md)
+deploy\windows\deploy_to_pi.bat setup | test | verify all | verify line   # trên Raspberry Pi thật (xem docs/PI_TEST_REPORT.md)
 ```
 Test bắt buộc theo đề: giờ nghỉ qua nửa đêm, đổi sản phẩm giữa ca, tín hiệu khi nghỉ/chưa Start, tín hiệu trễ, chống nhiễu, phục hồi sau khởi động lại; thêm: nhiễu/sàn/trần, chờ, mật khẩu/khóa/hết hạn, API, phục hồi giữa lúc chờ, ca ngẫu nhiên 8 giờ (số liệu màn hình = số tính lại từ log); dây chuyền: ghép/khóa/quyền, hộp thư đi (hub tắt rồi bật), chế độ flow vs independent, báo cáo khi ca còn mở khớp số của trạm, đổi công nhân, an toàn luồng.

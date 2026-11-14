@@ -15,15 +15,19 @@ Mục tiêu: Raspberry Pi OS **Bookworm 64-bit**; backend tự chạy khi bật 
 Để thử và phát triển trên Pi (nhất là Pi dùng chung với dự án khác), dùng bộ công cụ chép mã qua SSH, cùng cách với S-DESK. Mã nằm trong `~/TAKT_CONTROL`, venv riêng, cổng 8100, không đụng hệ thống ngoài việc `apt` cài gói còn thiếu:
 
 ```bat
-deploy\deploy_to_pi.bat host pi@<địa-chỉ-Pi>   :: một lần (ghi deploy\pi_target.ini, không commit)
-deploy\deploy_to_pi.bat key                    :: một lần: cài khóa SSH, khỏi nhập mật khẩu
-deploy\deploy_to_pi.bat setup                  :: chép mã + tạo venv (system-site-packages) + cài ứng dụng
-deploy\deploy_to_pi.bat test                   :: pytest trên Pi (kiểm tra Python 3.11 thật)
-deploy\deploy_to_pi.bat verify all             :: env, gpio (cạnh thật qua pinctrl), evdev (uinput), e2e, perf
-deploy\deploy_to_pi.bat verify ui              :: mở giao diện trên màn hình Pi, chụp ảnh (grim)
-deploy\deploy_to_pi.bat run | stop | window | shot | logs | fetch | shell
+deploy\windows\deploy_to_pi.bat host pi@<địa-chỉ-Pi>   :: một lần (ghi deploy\windows\pi_target.ini, không commit)
+deploy\windows\deploy_to_pi.bat key                    :: một lần: cài khóa SSH, khỏi nhập mật khẩu
+deploy\windows\deploy_to_pi.bat setup                  :: chép mã + tạo venv (system-site-packages) + cài ứng dụng
+deploy\windows\deploy_to_pi.bat test                   :: pytest trên Pi (kiểm tra Python 3.11 thật)
+deploy\windows\deploy_to_pi.bat verify all             :: env, gpio (cạnh thật qua pinctrl), evdev (uinput), e2e, perf
+deploy\windows\deploy_to_pi.bat verify ui              :: mở giao diện trên màn hình Pi, chụp ảnh (grim)
+deploy\windows\deploy_to_pi.bat run | stop | window | shot | logs | fetch | shell
+deploy\windows\deploy_to_pi.bat sh status              :: chạy lệnh của deploy/pi/takt.sh trên Pi, không chép mã
+deploy\windows\deploy_to_pi.bat get <đường-dẫn>        :: lấy file/thư mục từ Pi về history\pi_get\
 ```
-Mỗi lệnh chép mã mới trước. Bẫy đã gặp và đã được công cụ xử lý: `~/socket.py` che thư viện chuẩn nếu chạy python ở thư mục home (luôn `cd` vào dự án), CRLF trong script, `/usr/sbin` không có trong PATH qua SSH, `websockets` cũ của Debian (đã khai báo `websockets>=13`). Chi tiết và kết quả: [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
+Mỗi lệnh chép mã mới trước. Pi ghi `~/TAKT_CONTROL/.push_manifest` (danh sách file đã chép): lần sau, file có trong danh sách cũ mà đã bị xóa trên PC cũng bị xóa trên Pi. File Pi tự tạo (`history`, `data`, `config/config.yaml`, `.venv`) không bao giờ bị đụng.
+
+Trên Pi, lệnh gom là `deploy/pi/pi.sh` (từ gốc dự án có lối tắt `./taktControl.sh`; `./taktControl.sh help` có hướng dẫn chi tiết theo thứ tự). `deploy/pi/pi_setup.sh`, `pi_test.sh`, `pi_run.sh` là lối tắt tới `install`, `verify`/`test`, `run`. Bẫy đã gặp và đã được công cụ xử lý: `~/socket.py` che thư viện chuẩn nếu chạy python ở thư mục home (luôn `cd` vào dự án), CRLF trong script, `/usr/sbin` không có trong PATH qua SSH, `websockets` cũ của Debian (đã khai báo `websockets>=13`). Chi tiết và kết quả: [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
 
 ## 1. Cài đặt tự động
 
@@ -31,7 +35,7 @@ Chép thư mục dự án lên Pi (USB, `scp`, hoặc `git clone`), rồi:
 
 ```bash
 cd tactmon
-sudo bash deploy/install_pi.sh
+sudo bash deploy/pi/install_pi.sh
 ```
 
 Script: cài gói apt (`python3-lgpio`, `python3-evdev`, `python3-gi`, `gir1.2-webkit2-4.1`, `wmctrl`, `chromium-browser`…), tạo user hệ thống `tactmon` (nhóm `gpio`, `input`), chép ứng dụng vào `/opt/tactmon`, tạo venv `--system-site-packages`, cài ứng dụng, bật dịch vụ `tactmon.service`, và đặt autostart cửa sổ cho user màn hình. Chạy lại script an toàn: nó giữ `config/config.yaml` và `data/`.
@@ -74,7 +78,7 @@ hub:
 4. Hub tắt hoặc mạng đứt: trạm vẫn đếm bằng cấu hình đã lưu, dữ liệu xếp hàng trong `sync_log` và tự đẩy khi hub trở lại. **Sao lưu file SQLite của hub hằng ngày** (chứa dữ liệu cả chuyền).
 5. Tài khoản **leader** (một người nhiều chuyền được): tab Tài khoản ở hub.
 
-Mạng: chỉ dùng trong LAN nhà máy (HTTP, không TLS). `host: 0.0.0.0` mở **toàn bộ** giao diện của trạm hub ra LAN (các lệnh quản lý vẫn cần mật khẩu leader/hub): không nối hub ra Internet. Mở cổng 8000 của hub cho các trạm; đặt IP tĩnh/đặt chỗ DHCP cho hub. Hai trạm không cùng `station_id`. Thử nhanh không cần nhiều Pi: `tools/line_demo.py` (3 tiến trình trên một máy) hoặc `deploy\deploy_to_pi.bat verify line`.
+Mạng: chỉ dùng trong LAN nhà máy (HTTP, không TLS). `host: 0.0.0.0` mở **toàn bộ** giao diện của trạm hub ra LAN (các lệnh quản lý vẫn cần mật khẩu leader/hub): không nối hub ra Internet. Mở cổng 8000 của hub cho các trạm; đặt IP tĩnh/đặt chỗ DHCP cho hub. Hai trạm không cùng `station_id`. Thử nhanh không cần nhiều Pi: `tools/line_demo.py` (3 tiến trình trên một máy) hoặc `deploy\windows\deploy_to_pi.bat verify line`.
 
 ## 3. Ghim cửa sổ lên trên (always-on-top) và Wayland
 

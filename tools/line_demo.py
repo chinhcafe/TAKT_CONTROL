@@ -168,7 +168,11 @@ def main() -> int:
         st, rep = demo.hub_call("GET", "/lines/lap_a/report")
         print(json.dumps({k: rep[k] for k in ("output", "target", "takt_s", "bottleneck", "availability", "oee")}, ensure_ascii=False, indent=1))
         if args.keep:
-            input("running; press Enter to stop")
+            print("running; press Enter or Ctrl+C to stop", flush=True)
+            try:
+                input()
+            except (EOFError, KeyboardInterrupt):
+                pass
     finally:
         demo.down()
     return 0

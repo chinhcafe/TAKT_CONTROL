@@ -100,6 +100,7 @@ def lan(tmp_path):
     ns.station = station
     yield ns
     for st in ns.stations:
+        st.sync.stop()
         st.repo.close()
     repo.close()
 

@@ -117,7 +117,7 @@ def test_evdev_source_maps_keydown_only_and_grabs_the_device():
 def test_evdev_source_reconnects_after_unplug():
     d2 = FakeDevice([ev(30, 1)])
     backend = FakeEvdev([FileNotFoundError("unplugged"), d2])
-    src = EvdevSource(FakeClock(local(8)), "/dev/input/by-id/x", {"KEY_A": "ch1"}, reconnect_s=0.01, backend=backend)
+    src = EvdevSource(FakeClock(local(8)), "/dev/input/by-id/x", {"KEY_A": "ch1"}, reconnect_s=0.01, backend=backend)  # portable: ok (fake path, never opened)
     got = collect(src)
     deadline = time.time() + 2
     while not got and time.time() < deadline:

@@ -1,5 +1,15 @@
 # Changelog
 
+## Chưa phát hành
+
+- Bố cục triển khai theo skill win-pi-deploy: `deploy/windows/` (`run_dev.bat`, `build_exe.bat`, `make_splash.ps1`, `tact_exe.py`, `deploy_to_pi.bat`, mẫu địa chỉ Pi) và `deploy/pi/` (`pi.sh` lệnh gom, `pi_setup.sh`, `pi_test.sh`, `pi_run.sh`, `takt.sh`, `install_pi.sh`, file dịch vụ và biểu tượng). `deploy/app.env` là tham số dự án.
+- Bản exe Windows: `build_exe.bat` tạo `dist\TACK_CONTROL\TACK_CONTROL.exe` (onedir, không console, có màn hình khởi động) và zip. Đã kiểm: subsystem GUI, chạy từ thư mục sạch không có `.venv`, backend trả lời sau 4,6 s, cửa sổ WebView2 có tiêu đề đúng.
+- `run_dev.bat` chạy từ mã nguồn trên PC (cửa sổ, `web`, `test`).
+- `deploy_to_pi.bat`: đẩy mã có manifest (file đã xóa trên PC cũng bị xóa trên Pi), thêm `sh` (lệnh takt không chép mã) và `get` (lấy file từ Pi).
+- `taktControl.sh` (gốc dự án, lối tắt) gọi `deploy/pi/pi.sh`: một lệnh trên Pi, có menu theo giai đoạn và `help`. Sửa: kiểm tra cổng và tiến trình trước khi chạy, cài venv có thư viện GPIO/evdev của hệ thống, dừng sạch khi Ctrl+C, chụp màn hình Pi bằng grim, đọc đúng tiến trình `-m tactmon`.
+- `scripts/simulate_shift.py` chọn công nhân theo roster demo (trước đó lỗi WorkerRequired). `tools/line_demo.py` không in traceback khi kết thúc bằng Enter/Ctrl+C.
+- Kiểm tra tính di động: 0 lỗi, 0 cảnh báo (các đường dẫn `/proc`, `/dev` chỉ dùng trên Pi được đánh dấu có chủ ý).
+
 ## v0.2.0 (2026-11-13) - dây chuyền và hub
 
 ### Thêm

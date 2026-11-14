@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from tactmon.config import Settings  # noqa: E402
 from tactmon.core.clock import FakeClock  # noqa: E402
 from tactmon.core.models import PositionConfig  # noqa: E402
-from tactmon.devsim import RandomSignalSimulator, demo_profiles, seed_demo_data  # noqa: E402
+from tactmon.devsim import DEMO_WORKERS, RandomSignalSimulator, demo_profiles, seed_demo_data  # noqa: E402
 from tactmon.service.controller import StationController  # noqa: E402
 from tactmon.signals import SimulatedSource  # noqa: E402
 from tactmon.storage.repository import Repository  # noqa: E402
@@ -53,7 +53,9 @@ def main() -> int:
     src.start(ctrl.handle_signal)
     seed_demo_data(ctrl)
     sim = RandomSignalSimulator(ctrl, src, clock, random.Random(args.seed))
-    ctrl.start_shift(demo_profiles()[0])  # Ca sáng 06:00-14:00, breaks 09:00-09:15 and 11:30-12:00
+    # same roster as seed_demo_data: position i gets DEMO_WORKERS[2i] (the first of its two people)
+    workers = {p.position_id: DEMO_WORKERS[2 * i][0] for i, p in enumerate(s.positions)}
+    ctrl.start_shift(demo_profiles()[0], workers)  # Ca sáng 06:00-14:00, breaks 09:00-09:15 and 11:30-12:00
     sim.run_virtual(clock, args.hours * 3600)
     ended = ctrl.end_shift()
     summary = ctrl.shift_summary(ended["shift_id"])

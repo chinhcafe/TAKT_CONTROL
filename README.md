@@ -35,15 +35,26 @@ Thử **cả dây chuyền** (hub + 3 trạm là 3 tiến trình, tự ghép, t�
 ```
 Hub ở http://127.0.0.1:8800 → Cài đặt → Dây chuyền → "Mở quản lý dây chuyền" (`admin` / `hub-admin-demo-1`).
 
+Hoặc chạy bằng một lệnh (tạo .venv lần đầu): `deploy\windows\run_dev.bat` (có cửa sổ), `deploy\windows\run_dev.bat web` (trong trình duyệt), `deploy\windows\run_dev.bat test`.
+
+## Bản exe cho Windows
+
+```
+deploy\windows\build_exe.bat          :: dist\TACK_CONTROL\TACK_CONTROL.exe và dist\TACK_CONTROL-win64.zip
+```
+Exe dạng thư mục (onedir), không có cửa sổ console, có màn hình khởi động. Chép cả thư mục `dist\TACK_CONTROL` (hoặc giải nén zip) sang PC khác là chạy, không cài gì. Exe chạy cấu hình demo (mô phỏng tín hiệu, dữ liệu mẫu); cấu hình nằm trong `config\`, dữ liệu và nhật ký ghi trong `data\` và `history\` cạnh exe. Cần WebView2 (có sẵn trên Windows 10/11). Tên exe và thư mục đi kèm lấy từ `deploy\app.env`.
+
 ## Trên Raspberry Pi
 
 ```
-deploy\deploy_to_pi.bat host pi@<địa-chỉ>    :: một lần
-deploy\deploy_to_pi.bat key                  :: một lần
-deploy\deploy_to_pi.bat setup                :: chép mã, tạo venv, cài gói
-deploy\deploy_to_pi.bat verify all           :: kiểm thử GPIO, evdev, cả ứng dụng, hiệu năng, dây chuyền
-deploy\deploy_to_pi.bat verify line          :: chỉ phần dây chuyền (hub + 3 trạm trên Pi)
+deploy\windows\deploy_to_pi.bat host pi@<địa-chỉ>    :: một lần
+deploy\windows\deploy_to_pi.bat key                  :: một lần
+deploy\windows\deploy_to_pi.bat setup                :: chép mã, tạo venv, cài gói
+deploy\windows\deploy_to_pi.bat verify all           :: kiểm thử GPIO, evdev, cả ứng dụng, hiệu năng, dây chuyền
+deploy\windows\deploy_to_pi.bat verify line          :: chỉ phần dây chuyền (hub + 3 trạm trên Pi)
+deploy\windows\deploy_to_pi.bat get VERSION          :: lấy file từ Pi về history\pi_get\
 ```
+Trên chính Pi, mọi việc hằng ngày là một lệnh: `./taktControl.sh` (menu) hoặc `deploy/pi/pi.sh help`. `pi_setup.sh`, `pi_test.sh`, `pi_run.sh` trong `deploy/pi/` là các lối tắt của `pi.sh`.
 Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md). Kết quả đã kiểm thử trên Pi 400 thật: [docs/PI_TEST_REPORT.md](docs/PI_TEST_REPORT.md).
 
 > GPIO của Pi chỉ chịu **3,3 V**. Tín hiệu nhà máy 12/24 V phải qua optocoupler hoặc relay.

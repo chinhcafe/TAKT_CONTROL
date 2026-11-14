@@ -21,10 +21,12 @@ rem    deploy_to_pi.bat window [WxH]    open the UI on the Pi's own screen
 rem    deploy_to_pi.bat shot [NAME]     screenshot of the Pi's screen, copied back to history\pi_screens\
 rem    deploy_to_pi.bat logs            last lines of the backend log on the Pi
 rem    deploy_to_pi.bat fetch           copy the newest verification report + screenshots back to history\pi_verify\
-rem    deploy_to_pi.bat takt ...        push, then run deploy/takt.sh on the Pi with the words that follow
+rem    deploy_to_pi.bat takt ...        push, then run deploy/pi/takt.sh on the Pi with the words that follow
+rem    deploy_to_pi.bat sh LINE         run a command on the Pi (no push): deploy/pi/takt.sh with the words that follow
+rem    deploy_to_pi.bat get PATH [DIR]  copy a file or folder from the Pi (PATH under the project folder) to DIR, default history\pi_get
 rem    deploy_to_pi.bat shell           open an SSH session on the Pi
 rem
-rem  WHERE THE TARGET IS SET: deploy\pi_target.ini (PI_HOST, PI_USER, PI_PORT, PI_DIR), created on first run, not committed.
+rem  WHERE THE TARGET IS SET: deploy\windows\pi_target.ini (PI_HOST, PI_USER, PI_PORT, PI_DIR), created on first run, not committed.
 rem  An environment variable of the same name wins for one run. The PASSWORD is never stored: run "key" once.
 rem  Not copied: .venv, .git, caches, graphify-out, data, history, docs\screenshots, and the Pi's own config\config.yaml.
 rem ======================================================================================================
@@ -32,7 +34,7 @@ setlocal EnableExtensions
 
 set "HERE=%~dp0"
 if /i "%~1"=="help" goto show_help
-for %%I in ("%HERE%..") do set "ROOT=%%~fI"
+for %%I in ("%HERE%..\..") do set "ROOT=%%~fI"
 set "ENV_HOST=%PI_HOST%"
 set "ENV_USER=%PI_USER%"
 set "ENV_PORT=%PI_PORT%"
@@ -90,6 +92,8 @@ if /i "%CMD%"=="shot"   goto do_shot
 if /i "%CMD%"=="logs"   goto do_logs
 if /i "%CMD%"=="fetch"  goto do_fetch
 if /i "%CMD%"=="takt"   goto do_takt
+if /i "%CMD%"=="sh"     goto do_sh
+if /i "%CMD%"=="get"    goto do_get
 if /i "%CMD%"=="shell"  goto do_shell
 echo Unknown command: %CMD%
 goto show_help
@@ -182,7 +186,7 @@ rem ----------------------------------------------------------------------------
 echo Copying %ROOT%
 echo      to %DEST%:~/%PI_DIR%   ^(port %PI_PORT%^)
 rem CRLF is stripped from the shell scripts after unpacking (a CRLF shebang makes bash fail with "bad interpreter").
-tar -cf - -C "%ROOT%" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=*.pyc --exclude=.pytest_cache --exclude=graphify-out --exclude=data --exclude=history --exclude=docs/screenshots --exclude=config/config.yaml --exclude=pi_target.ini --exclude=*.egg-info . | ssh %SSH_OPTS% %DEST% "mkdir -p ~/%PI_DIR% && tar -xf - -C ~/%PI_DIR% && cd ~/%PI_DIR% && find deploy -type f -name '*.sh' -exec sed -i 's/\r$//' {} + && chmod +x deploy/*.sh && echo copied: $(find . -type f -not -path './.venv/*' | wc -l) files"
+tar -cf - -C "%ROOT%" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=*.pyc --exclude=.pytest_cache --exclude=graphify-out --exclude=data --exclude=history --exclude=docs/screenshots --exclude=config/config.yaml --exclude=pi_target.ini --exclude=deploy/windows --exclude=*.egg-info . | ssh %SSH_OPTS% %DEST% "export LC_ALL=C && mkdir -p ~/%PI_DIR% && cd ~/%PI_DIR% && cat > .push_new.tar && tar -tf .push_new.tar | grep -v '/$' | sed 's#^\./##' | sort > .push_new.list && if [ -f .push_manifest ]; then comm -23 .push_manifest .push_new.list | xargs -r -d '\n' rm -f --; fi && tar -xf .push_new.tar && rm -f .push_new.tar && mv .push_new.list .push_manifest && find deploy -type f -name '*.sh' -exec sed -i 's/\r$//' {} + && chmod +x deploy/pi/*.sh && echo copied: $(find . -type f -not -path './.venv/*' | wc -l) files"
 if errorlevel 1 (
   echo.
   echo The copy FAILED. Check the target with:  deploy_to_pi.bat show   and change it with:  deploy_to_pi.bat config
@@ -207,7 +211,7 @@ exit /b %errorlevel%
 
 :takt_remote
 rem  usage: call :takt_remote  <words for takt.sh>   (no push)
-ssh -t %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/takt.sh %*"
+ssh -t %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/pi/takt.sh %*"
 exit /b %errorlevel%
 
 :do_setup
@@ -251,7 +255,7 @@ exit /b %errorlevel%
 :do_shot
 set "SHOTNAME=%~2"
 if not defined SHOTNAME set "SHOTNAME=pi_screen"
-ssh %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/takt.sh shot %SHOTNAME%" >nul
+ssh %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/pi/takt.sh shot %SHOTNAME%" >nul
 if errorlevel 1 exit /b 1
 if not exist "%ROOT%\history\pi_screens" mkdir "%ROOT%\history\pi_screens"
 scp -q -P %PI_PORT% -o StrictHostKeyChecking=accept-new %DEST%:~/%PI_DIR%/history/screens/%SHOTNAME%.png "%ROOT%\history\pi_screens\%SHOTNAME%.png"
@@ -283,6 +287,23 @@ call :push_files
 if errorlevel 1 exit /b 1
 call :takt_remote %~2 %~3 %~4 %~5 %~6 %~7 %~8 %~9
 exit /b %errorlevel%
+
+:do_sh
+call :takt_remote %~2 %~3 %~4 %~5 %~6 %~7 %~8 %~9
+exit /b %errorlevel%
+
+:do_get
+if "%~2"=="" (
+  echo usage: deploy_to_pi.bat get PATH [LOCAL_FOLDER]      PATH is relative to the project folder on the Pi
+  exit /b 1
+)
+set "GDEST=%~3"
+if not defined GDEST set "GDEST=%ROOT%\history\pi_get"
+if not exist "%GDEST%" mkdir "%GDEST%"
+scp -q -r -P %PI_PORT% -o StrictHostKeyChecking=accept-new %DEST%:~/%PI_DIR%/%~2 "%GDEST%"
+if errorlevel 1 exit /b 1
+echo Saved in %GDEST%
+exit /b 0
 
 :do_shell
 ssh %SSH_OPTS% %DEST%

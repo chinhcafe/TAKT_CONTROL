@@ -19,6 +19,10 @@ web = ["fastapi>=0.110", "uvicorn>=0.29", "websockets>=13"]
 # Phase 5: Raspberry Pi only (prefer apt packages python3-lgpio / python3-evdev on the Pi)
 pi = ["gpiozero>=2.0", "lgpio", "evdev", "pywebview"]
 dev = ["pytest>=8", "tzdata", "httpx"]
+# Windows PC: the desktop window (WebView2 runtime, present on Windows 10/11)
+desktop = ["pywebview>=5"]
+# deploy\windows\build_exe.bat only
+build = ["pyinstaller>=6"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
