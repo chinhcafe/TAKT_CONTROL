@@ -199,12 +199,14 @@ button { cursor: pointer; }
 @container (max-height: 520px) { .btn { min-height: 48px; } .actions { padding: 6px 14px 10px; } }
 
 /* ------------------------------------------------------------------ dialogs */
-.modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); display: grid; place-items: center; padding: 16px; z-index: 20; }
+.modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); display: grid; place-items: center; padding: clamp(8px, 2vmin, 16px); z-index: 20; }
 .dlg {
-  background: #fff; border-radius: 18px; padding: 22px 24px; width: min(720px, 100%); max-height: 100%; overflow: auto;
+  background: #fff; border-radius: 18px; padding: 22px 24px; width: fit-content; min-width: min(360px, 100%); max-width: min(720px, 100%); max-height: 100%; overflow: auto;
   display: flex; flex-direction: column; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.35);
 }
-.dlg.wide { width: min(1100px, 100%); }
+.dlg.wide { width: min(1100px, 100%); max-width: min(1100px, 100%); }
+/* login and password change: a narrow card, so the operator sees the form alone */
+.dlg.small { width: min(460px, 100%); max-width: min(460px, 100%); min-width: 0; }
 .dlg.xl { width: min(1800px, 100%); }
 .dlg h2 { margin: 0; font-size: clamp(22px, 2.6vw, 32px); }
 .dlg .hint { margin: 0; color: var(--ink2); font-size: 17px; line-height: 1.4; }
@@ -248,6 +250,7 @@ table.t td.n, table.t th.n { text-align: right; }
 .tbl-scroll { overflow: auto; max-height: 46vh; }
 .sess { font-size: 14px; color: var(--ink2); }
 @media (max-width: 760px) { .settings { grid-template-columns: 1fr; } .tabs { flex-direction: row; flex-wrap: wrap; } }
+@media (max-width: 900px) { .settings { grid-template-columns: 184px minmax(0, 1fr); gap: 12px; } .tab { font-size: 16px; padding: 10px 12px; } }
 
 /* ------------------------------------------------------------------ summary */
 .sum { display: flex; flex-direction: column; gap: 14px; }
@@ -343,7 +346,7 @@ body[data-ui="compact"] .legend { display: none; }
 body[data-ui="compact"] .canvas-wrap { min-height: 110px; }
 
 body[data-ui="compact"] .actions { grid-area: actions; padding: 0 10px 6px; gap: 6px; flex-wrap: nowrap; }
-body[data-ui="compact"] .btn { min-height: 38px; padding: 0 12px; font-size: 15px; border-radius: 9px; gap: 7px; flex: 1 1 0; }
+body[data-ui="compact"] .panel .btn { min-height: 38px; padding: 0 12px; font-size: 15px; border-radius: 9px; gap: 7px; flex: 1 1 0; }
 body[data-ui="compact"] .btn svg { width: 19px; height: 19px; }
 
 /* narrow window: stack everything in one column (the chart goes last, with a fixed height) */

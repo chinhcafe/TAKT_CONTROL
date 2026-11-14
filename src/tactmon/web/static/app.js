@@ -729,8 +729,11 @@
     const origClose = close;
     const closeAll = () => { stopTimer(); origClose(); };
     // a closure over closeAll for child views
+    // the settings window changes size with its content: a narrow card for the password, the full window for the tabs
+    const sizeFor = (kind) => { d.classList.toggle("small", kind === "small"); d.classList.toggle("wide", kind === "wide"); };
     function showLogin(msg) {
       stopTimer();
+      sizeFor("small");
       const pw = h("input", { type: "password", "data-autofocus": "1", autocomplete: "off", "aria-label": t("admin.password") });
       const err = h("p", { class: "err", hidden: !msg }, msg || "");
       const go = async () => {
@@ -751,6 +754,7 @@
       pw.focus();
     }
     function showChange() {
+      sizeFor("small");
       const o = h("input", { type: "password", autocomplete: "off", "data-autofocus": "1" }), n1 = h("input", { type: "password", autocomplete: "off" }), n2 = h("input", { type: "password", autocomplete: "off" });
       const err = h("p", { class: "err", hidden: true });
       const go = async () => {
@@ -765,6 +769,7 @@
     function showMain() {
       if (!st.admin.token) return showLogin();
       if (st.admin.mustChange) return showChange();
+      sizeFor("wide");
       const tabs = ["products", "workers", "shifts", "alerts", "system", "signals", "line", "ops", "history", "password"];
       let cur = settingsTab || "products";
       const pane = h("div", { class: "pane" });

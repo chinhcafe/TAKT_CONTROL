@@ -454,9 +454,51 @@ def scene_signals(pw) -> None:
         proc.kill()
 
 
+def scene_dialogs(pw) -> None:
+    """The small window (820x560) and the 1000x640 window: every dialog that opens over the operating screen."""
+    tmp = Path(tempfile.mkdtemp(prefix="tactmon_shots_"))
+    proc = start_server(tmp / "dialogs.db", speed=1, start="10:00")
+    browser = pw.chromium.launch(channel="msedge")
+    try:
+        for size in ((820, 560), (1000, 640)):
+            tag = f"{size[0]}x{size[1]}"
+            page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+            page.goto(BASE)
+            page.wait_for_selector("#btn-startshift")
+            page.click("#btn-startshift")
+            page.wait_for_selector(".dlg .choice")
+            shot(page, "47_dlg_start_shift")
+            page.click(".dlg .btn.ghost")
+            page.wait_for_selector(".dlg", state="detached")
+            page.click('button[aria-label="Cài đặt"]')
+            page.wait_for_selector('input[type="password"]')
+            shot(page, "48_dlg_login")
+            if size == (820, 560):  # first run on this database: the forced password change
+                page.fill('input[type="password"]', "admin")
+                page.keyboard.press("Enter")
+                page.wait_for_selector("text=Bắt buộc đổi mật khẩu mặc định")
+                shot(page, "49_dlg_change_password")
+                pws = page.locator('.dlg input[type="password"]')
+                pws.nth(0).fill("admin"); pws.nth(1).fill(PW_NEW); pws.nth(2).fill(PW_NEW)
+                page.click(".dlg .btn.blue:has-text('Lưu')")
+            else:
+                page.fill('input[type="password"]', PW_NEW)
+                page.keyboard.press("Enter")
+            page.wait_for_selector(".tab")
+            page.click(".tab:has-text('Tín hiệu')")
+            page.wait_for_selector("text=Tín hiệu hoàn thành sản phẩm")
+            shot(page, "50_dlg_settings_signals")
+            page.click(".dlg .btn.blue:has-text('Đóng')")
+            page.wait_for_selector(".dlg", state="detached")
+            page.close()
+    finally:
+        browser.close()
+        proc.kill()
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    which = sys.argv[1:] or ["main", "alerts", "line", "about", "signals"]
+    which = sys.argv[1:] or ["main", "alerts", "line", "about", "signals", "dialogs"]
     with sync_playwright() as pw:
         if "main" in which:
             scene_main(pw)
@@ -468,6 +510,8 @@ def main() -> int:
             scene_about(pw)
         if "signals" in which:
             scene_signals(pw)
+        if "dialogs" in which:
+            scene_dialogs(pw)
     return 0
 
 
