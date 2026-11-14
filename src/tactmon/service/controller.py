@@ -298,11 +298,15 @@ class StationController:
         with self._lock:
             return tunables_to_dict(self.settings)
 
+    def shift_is_open(self) -> bool:
+        with self._lock:
+            return self._shift is not None
+
     def set_tunables(self, patch: dict) -> dict:
         """Validate, persist and apply an edit from the settings screen (manager only)."""
         with self._lock:
-            if ("positions" in patch or "channel_map" in patch) and self._shift is not None:
-                raise SettingsLocked("end the current shift before changing positions")
+            if ("positions" in patch or "channel_map" in patch or "signals" in patch) and self._shift is not None:
+                raise SettingsLocked("end the current shift before changing positions or the signal source")
             if self._line["paired"] and any(k in patch for k in LINE_MANAGED):
                 raise ManagedByLine("managed by the line hub: " + ", ".join(k for k in LINE_MANAGED if k in patch))
             apply_tunables(self.settings, patch)  # raises ConfigError, settings untouched on error

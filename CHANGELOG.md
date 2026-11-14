@@ -2,14 +2,18 @@
 
 ## Chưa phát hành
 
+- Tín hiệu hoàn thành sản phẩm cài được ngay trong app (tab Tín hiệu): chân GPIO cho từng vị trí, hoặc USB (công tắc gõ phím), đổi có hiệu lực ngay. Có kiểm tra phần cứng: bảng đếm số lần nhận được và trạng thái chân, không tính sản phẩm trong lúc kiểm tra. Máy giữ nguồn cũ nếu chân mới không chạy.
+- Khung USB serial (`signals/serial_source.py`): đọc dòng văn bản, đổi thành kênh; có kiểm thử với cổng giả. Chưa nối phần cứng.
+- Bỏ nhãn "chế độ thử nghiệm" trên thanh trên (chế độ mô phỏng vẫn có khi chạy thử, chỉ không hiện nhãn).
+- Đã kiểm trên Pi thật: công tắc giả lập bằng pinctrl trên chân 26, 3 lần nhấn đếm đúng, đổi nguồn và áp dụng lại đều được.
 - Nút **Giới thiệu** trên thanh trên: tên phần mềm, phiên bản, dây chuyền và trạm (phiên bản lấy từ `tactmon.__version__`, có test khớp với `pyproject.toml`).
-- Đặt và đặt lại mật khẩu quản trị khi không có giao diện: `tactmon.admin_tool` (trạm và hub), `task.sh password set|reset`, `run_dev.bat password`. Quên mật khẩu không cần sửa cơ sở dữ liệu bằng tay.
+- Đặt và đặt lại mật khẩu quản trị khi không có giao diện: `tactmon.admin_tool` (trạm và hub), `takt.sh password set|reset`, `run_dev.bat password`. Quên mật khẩu không cần sửa cơ sở dữ liệu bằng tay.
 - `deploy_to_pi.bat push` loại `dist/` và `build/` khỏi gói gửi (trước đó gửi gần 1000 file, mất vài phút); số file báo cáo lấy từ manifest.
-- Bố cục triển khai theo skill win-pi-deploy: `deploy/windows/` (`run_dev.bat`, `build_exe.bat`, `make_splash.ps1`, `tact_exe.py`, `deploy_to_pi.bat`, mẫu địa chỉ Pi) và `deploy/pi/` (`task.sh` lệnh gom, `pi_setup.sh`, `pi_test.sh`, `pi_run.sh`, `install_pi.sh`, file dịch vụ và biểu tượng). `deploy/app.env` là tham số dự án.
+- Bố cục triển khai theo skill win-pi-deploy: `deploy/windows/` (`run_dev.bat`, `build_exe.bat`, `make_splash.ps1`, `tact_exe.py`, `deploy_to_pi.bat`, mẫu địa chỉ Pi) và `deploy/pi/` (`takt.sh` lệnh gom, `pi_setup.sh`, `pi_test.sh`, `pi_run.sh`, `install_pi.sh`, file dịch vụ và biểu tượng). `deploy/app.env` là tham số dự án.
 - Bản exe Windows: `build_exe.bat` tạo `dist\TACK_CONTROL\TACK_CONTROL.exe` (onedir, không console, có màn hình khởi động) và zip. Đã kiểm: subsystem GUI, chạy từ thư mục sạch không có `.venv`, backend trả lời sau 4,6 s, cửa sổ WebView2 có tiêu đề đúng.
 - `run_dev.bat` chạy từ mã nguồn trên PC (cửa sổ, `web`, `test`).
 - `deploy_to_pi.bat`: đẩy mã có manifest (file đã xóa trên PC cũng bị xóa trên Pi), thêm `sh` (lệnh takt không chép mã) và `get` (lấy file từ Pi).
-- `deploy/pi/task.sh` là file duy nhất cho mọi việc trên Pi (thay `pi.sh`, `takt.sh`, `taktControl.sh`): menu theo giai đoạn, `help`, đặt và đặt lại mật khẩu, khóa git lần đầu, cửa sổ, kiểm thử. Sửa: kiểm tra cổng và tiến trình trước khi chạy, cài venv có thư viện GPIO/evdev của hệ thống, dừng sạch khi Ctrl+C, chụp màn hình Pi bằng grim.
+- `deploy/pi/takt.sh` là file duy nhất cho mọi việc trên Pi (thay `pi.sh`, `takt.sh`, `taktControl.sh`): menu theo giai đoạn, `help`, đặt và đặt lại mật khẩu, khóa git lần đầu, cửa sổ, kiểm thử. Sửa: kiểm tra cổng và tiến trình trước khi chạy, cài venv có thư viện GPIO/evdev của hệ thống, dừng sạch khi Ctrl+C, chụp màn hình Pi bằng grim.
 - `scripts/simulate_shift.py` chọn công nhân theo roster demo (trước đó lỗi WorkerRequired). `tools/line_demo.py` không in traceback khi kết thúc bằng Enter/Ctrl+C.
 - Kiểm tra tính di động: 0 lỗi, 0 cảnh báo (các đường dẫn `/proc`, `/dev` chỉ dùng trên Pi được đánh dấu có chủ ý).
 

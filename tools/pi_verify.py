@@ -141,7 +141,7 @@ def part_evdev(args) -> None:
         skip("evdev", "needs Linux with /dev/uinput (run on the Pi)")
         return
     if os.geteuid() != 0:
-        skip("evdev", "needs root for /dev/uinput: run `task.sh verify evdev` (it uses sudo)")
+        skip("evdev", "needs root for /dev/uinput: run `takt.sh verify evdev` (it uses sudo)")
         return
     import evdev
     from evdev import UInput, ecodes as e

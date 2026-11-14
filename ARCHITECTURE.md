@@ -10,8 +10,8 @@ TACK_CONTROL/
   ARCHITECTURE.md  CLAUDE.md  pyproject.toml
   config/    config.example.yaml (mọi tham số có mặc định + chú thích)  demo.yaml  demo_line.yaml (dây chuyền thử)  messages.json
   deploy/    windows/ deploy_to_pi.bat (đẩy mã, chạy lệnh trên Pi qua SSH)
-             pi/      task.sh (gom lệnh trên Pi), install_pi.sh (cài thật, /opt), tactmon.service, tactmon-window.desktop
-             deploy_to_pi.bat + task.sh (Windows -> Pi: chép mã, setup, test, verify, mở cửa sổ trên màn hình Pi)
+             pi/      takt.sh (gom lệnh trên Pi), install_pi.sh (cài thật, /opt), tactmon.service, tactmon-window.desktop
+             deploy_to_pi.bat + takt.sh (Windows -> Pi: chép mã, setup, test, verify, mở cửa sổ trên màn hình Pi)
   tools/     pi_verify.py (kiểm thử trên Pi thật: env, gpio, evdev, e2e, perf, line)  line_demo.py (hub + N trạm là các tiến trình riêng)
   docs/      DEPLOY_PI.md  PI_TEST_REPORT.md  REPORT.md  DE_XUAT_DAY_CHUYEN.md  screenshots/  pi_test/
   scripts/   demo_phase1.py  screenshots.py (chụp ảnh từ app thật, dùng DB tạm)

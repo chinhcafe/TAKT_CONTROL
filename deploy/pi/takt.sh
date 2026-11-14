@@ -2,9 +2,9 @@
 # TACK_CONTROL trên Raspberry Pi: MỘT file cho mọi việc, từ cài đặt đến bảo trì.
 # Chạy trên chính Pi, bằng người dùng thường (không sudo: script tự gọi sudo khi cần).
 #
-#   bash deploy/pi/task.sh             menu số, đi theo thứ tự các giai đoạn
-#   bash deploy/pi/task.sh help        hướng dẫn chi tiết
-#   bash deploy/pi/task.sh <lệnh>      chạy một việc (xem danh sách trong help)
+#   bash deploy/pi/takt.sh             menu số, đi theo thứ tự các giai đoạn
+#   bash deploy/pi/takt.sh help        hướng dẫn chi tiết
+#   bash deploy/pi/takt.sh <lệnh>      chạy một việc (xem danh sách trong help)
 #
 # Dữ liệu chạy: history/ (nhật ký, ảnh chụp, báo cáo), data/ (cơ sở dữ liệu), config/ (cấu hình).
 # Cổng: TAKT_PORT (mặc định 8100). Cấu hình trạm: config/demo.yaml.
@@ -37,7 +37,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 pause(){ read -r -p "  (Enter để về menu) " _ || true; }
 
 not_root()  { [ "$(id -u)" != 0 ] || die "Đừng chạy bằng root/sudo: script tự gọi sudo khi cần."; }
-need_venv() { [ -x "$VENV_PY" ] || die "Chưa có môi trường Python. Chạy trước:  bash deploy/pi/task.sh install"; }
+need_venv() { [ -x "$VENV_PY" ] || die "Chưa có môi trường Python. Chạy trước:  bash deploy/pi/takt.sh install"; }
 sysd()      { systemctl --user "$@"; }
 is_running(){ pgrep -u "$(id -u)" -f "$PROC" >/dev/null 2>&1; }
 server_pid(){ pgrep -u "$(id -u)" -f "$PROC" | head -1; }
@@ -75,7 +75,7 @@ cmd_install() {
   mkrun
   head1 "Xong"
   say "Python: $("$PY" --version 2>&1)"
-  say "Bước kế tiếp: bash deploy/pi/task.sh status    rồi    bash deploy/pi/task.sh verify env"
+  say "Bước kế tiếp: bash deploy/pi/takt.sh status    rồi    bash deploy/pi/takt.sh verify env"
 }
 
 # ── mật khẩu và khóa git ───────────────────────────────────────────────────────────────────────────────────────────
@@ -156,10 +156,10 @@ start_backend() { # extra args go to tactmon
   need_venv
   [ -f "$CONF" ] || die "Thiếu $CONF."
   if sysd is-active --quiet takt-control 2>/dev/null; then
-    die "Dịch vụ takt-control đang chạy. Dừng trước:  bash deploy/pi/task.sh stop"
+    die "Dịch vụ takt-control đang chạy. Dừng trước:  bash deploy/pi/takt.sh stop"
   fi
   if is_running; then
-    die "TACK_CONTROL đã chạy (pid $(server_pid)). Dừng trước:  bash deploy/pi/task.sh stop"
+    die "TACK_CONTROL đã chạy (pid $(server_pid)). Dừng trước:  bash deploy/pi/takt.sh stop"
   fi
   if port_busy; then
     die "Cổng $PORT đang bị tiến trình khác dùng ($(port_owner)). Nếu là TACK_CONTROL cũ thì chạy  stop; nếu không thì dừng nó hoặc đặt TAKT_PORT khác."
@@ -223,7 +223,7 @@ cmd_start() { # background; a leading -- is accepted (deploy_to_pi.bat passes it
     return
   fi
   start_backend "$@"
-  say "Chạy nền. Xem nhật ký: bash deploy/pi/task.sh logs    Dừng: bash deploy/pi/task.sh stop"
+  say "Chạy nền. Xem nhật ký: bash deploy/pi/takt.sh logs    Dừng: bash deploy/pi/takt.sh stop"
 }
 
 cmd_stop() {
@@ -267,7 +267,7 @@ cmd_autostart() {
 Type=Application
 Name=TACK_CONTROL
 Comment=Tact-time monitor, tự mở khi vào desktop
-Exec=bash -c 'sleep 5; cd "$HERE" && bash deploy/pi/task.sh run --window'
+Exec=bash -c 'sleep 5; cd "$HERE" && bash deploy/pi/takt.sh run --window'
 Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
@@ -303,7 +303,7 @@ WantedBy=default.target
 EOF
       sysd daemon-reload && sysd enable takt-control || die "systemctl --user không chạy được (thử đăng nhập lại desktop)."
       loginctl enable-linger "$USER" 2>/dev/null || true
-      say "Đã bật dịch vụ takt-control. Khởi động ngay: bash deploy/pi/task.sh start" ;;
+      say "Đã bật dịch vụ takt-control. Khởi động ngay: bash deploy/pi/takt.sh start" ;;
     off)
       sysd disable --now takt-control 2>/dev/null
       rm -f "$UNIT"; sysd daemon-reload 2>/dev/null
@@ -374,7 +374,7 @@ cmd_shot() { # screenshot of the Pi's screen -> history/screens/NAME.png
   local name="${1:-shot_$(date +%Y%m%d_%H%M%S)}" out
   out="$RUN/screens/$name.png"
   if [ "$SCREEN" = wayland ]; then
-    have grim || die "Thiếu grim. Chạy:  bash deploy/pi/task.sh install"
+    have grim || die "Thiếu grim. Chạy:  bash deploy/pi/takt.sh install"
     grim "$out"
   else
     have import || die "Thiếu ImageMagick (lệnh import). Cài:  sudo apt install imagemagick"
@@ -400,10 +400,10 @@ cmd_status() {
     say "python: $("$VENV_PY" --version 2>&1)"
     local m
     for m in fastapi websockets gpiozero lgpio evdev; do
-      if "$VENV_PY" -c "import $m" 2>/dev/null; then say "  $m: có"; else say "  $m: THIẾU (bash deploy/pi/task.sh install)"; fi
+      if "$VENV_PY" -c "import $m" 2>/dev/null; then say "  $m: có"; else say "  $m: THIẾU (bash deploy/pi/takt.sh install)"; fi
     done
   else
-    warn "Chưa có .venv: bash deploy/pi/task.sh install"
+    warn "Chưa có .venv: bash deploy/pi/takt.sh install"
   fi
 
   head1 "Mật khẩu và khóa git"
@@ -414,7 +414,7 @@ print("mật khẩu quản trị trạm: " + ("còn mặc định, phải đổi
   else
     say "mật khẩu quản trị trạm: chưa có cơ sở dữ liệu (chạy thử một lần hoặc đặt cấu hình)"
   fi
-  if [ -f "$HOME/.ssh/id_ed25519.pub" ]; then say "khóa git: có ($HOME/.ssh/id_ed25519.pub)"; else say "khóa git: chưa có (bash deploy/pi/task.sh git-key)"; fi
+  if [ -f "$HOME/.ssh/id_ed25519.pub" ]; then say "khóa git: có ($HOME/.ssh/id_ed25519.pub)"; else say "khóa git: chưa có (bash deploy/pi/takt.sh git-key)"; fi
 
   head1 "Chạy"
   if is_running; then say "TACK_CONTROL: đang chạy (pid $(server_pid)), cổng $PORT"
@@ -450,7 +450,7 @@ cmd_pack() {
       --exclude=.pytest_cache --exclude=graphify-out --exclude=dist --exclude=build --exclude=history --exclude=data \
       --exclude=deploy/windows --exclude='config/config.yaml' --transform "s,^\./,TACK_CONTROL/," . || die "tar lỗi."
   say "Xong: $out ($(du -h "$out" | cut -f1))"
-  say "Trên Pi đích:  mkdir -p ~/TAKT_CONTROL && tar -xzf $(basename "$out") -C ~/TAKT_CONTROL --strip-components=1 && cd ~/TAKT_CONTROL && bash deploy/pi/task.sh install"
+  say "Trên Pi đích:  mkdir -p ~/TAKT_CONTROL && tar -xzf $(basename "$out") -C ~/TAKT_CONTROL --strip-components=1 && cd ~/TAKT_CONTROL && bash deploy/pi/takt.sh install"
 }
 
 cmd_uninstall() {
@@ -462,7 +462,7 @@ cmd_uninstall() {
 
 cmd_help() {
   cat <<'EOF'
-TACK_CONTROL trên Raspberry Pi: hướng dẫn (mọi việc đều ở một file: deploy/pi/task.sh)
+TACK_CONTROL trên Raspberry Pi: hướng dẫn (mọi việc đều ở một file: deploy/pi/takt.sh)
 
 Nguyên tắc: sau khi triển khai, mọi việc trên Pi đều làm được từ một file này. Chạy không tham số để vào menu.
 
@@ -616,7 +616,7 @@ main() {
     update) cmd_update ;;
     pack) cmd_pack "$@" ;;
     uninstall) cmd_uninstall ;;
-    *) warn "Lệnh «$c» không có. Xem: bash deploy/pi/task.sh help"; exit 2 ;;
+    *) warn "Lệnh «$c» không có. Xem: bash deploy/pi/takt.sh help"; exit 2 ;;
   esac
 }
 main "$@"

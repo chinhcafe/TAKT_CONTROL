@@ -11,7 +11,7 @@ rem    deploy_to_pi.bat config          change address, user, SSH port, folder (
 rem    deploy_to_pi.bat show            show the target in use
 rem    deploy_to_pi.bat key             make an SSH key and install it on the Pi: no more password prompts
 rem    deploy_to_pi.bat forget          forget the Pi's host key (after reinstalling the Pi at the same address)
-rem    deploy_to_pi.bat setup           push, then create the venv and install everything on the Pi (task.sh setup)
+rem    deploy_to_pi.bat setup           push, then create the venv and install everything on the Pi (takt.sh setup)
 rem    deploy_to_pi.bat status          state of the Pi: versions, server, display, power
 rem    deploy_to_pi.bat test            push, then run the unit tests on the Pi (Python 3.11 check)
 rem    deploy_to_pi.bat verify [PART]   push, then run the Pi verification suite: env gpio evdev e2e perf line ui all
@@ -21,8 +21,8 @@ rem    deploy_to_pi.bat window [WxH]    open the UI on the Pi's own screen
 rem    deploy_to_pi.bat shot [NAME]     screenshot of the Pi's screen, copied back to history\pi_screens\
 rem    deploy_to_pi.bat logs            last lines of the backend log on the Pi
 rem    deploy_to_pi.bat fetch           copy the newest verification report + screenshots back to history\pi_verify\
-rem    deploy_to_pi.bat takt ...        push, then run deploy/pi/task.sh on the Pi with the words that follow
-rem    deploy_to_pi.bat sh LINE         run a command on the Pi (no push): deploy/pi/task.sh with the words that follow
+rem    deploy_to_pi.bat takt ...        push, then run deploy/pi/takt.sh on the Pi with the words that follow
+rem    deploy_to_pi.bat sh LINE         run a command on the Pi (no push): deploy/pi/takt.sh with the words that follow
 rem    deploy_to_pi.bat get PATH [DIR]  copy a file or folder from the Pi (PATH under the project folder) to DIR, default history\pi_get
 rem    deploy_to_pi.bat shell           open an SSH session on the Pi
 rem
@@ -210,8 +210,8 @@ type "%USERPROFILE%\.ssh\id_ed25519.pub" | ssh %SSH_OPTS% %DEST% "mkdir -p ~/.ss
 exit /b %errorlevel%
 
 :takt_remote
-rem  usage: call :takt_remote  <words for task.sh>   (no push)
-ssh -t %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/pi/task.sh %*"
+rem  usage: call :takt_remote  <words for takt.sh>   (no push)
+ssh -t %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/pi/takt.sh %*"
 exit /b %errorlevel%
 
 :do_setup
@@ -255,7 +255,7 @@ exit /b %errorlevel%
 :do_shot
 set "SHOTNAME=%~2"
 if not defined SHOTNAME set "SHOTNAME=pi_screen"
-ssh %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/pi/task.sh shot %SHOTNAME%" >nul
+ssh %SSH_OPTS% %DEST% "cd ~/%PI_DIR% && bash deploy/pi/takt.sh shot %SHOTNAME%" >nul
 if errorlevel 1 exit /b 1
 if not exist "%ROOT%\history\pi_screens" mkdir "%ROOT%\history\pi_screens"
 scp -q -P %PI_PORT% -o StrictHostKeyChecking=accept-new %DEST%:~/%PI_DIR%/history/screens/%SHOTNAME%.png "%ROOT%\history\pi_screens\%SHOTNAME%.png"

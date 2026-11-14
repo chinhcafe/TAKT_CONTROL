@@ -117,7 +117,7 @@
   // ----------------------------------------------------------------- modal
   function openModal(build, opts) {
     const root = $("#modal-root");
-    const close = () => { wrap.remove(); st.modalStack = st.modalStack.filter((m) => m !== entry); };
+    const close = () => { wrap.remove(); st.modalStack = st.modalStack.filter((m) => m !== entry); if (opts && opts.onClose) opts.onClose(); };
     const dlg = h("div", { class: "dlg" + (opts && opts.wide ? " wide" : "") + (opts && opts.xl ? " xl" : ""), role: "dialog", "aria-modal": "true" });
     const wrap = h("div", { class: "modal" }, dlg);
     const entry = { close, dismissible: !(opts && opts.sticky), wrap };
@@ -144,7 +144,7 @@
         h("span", { id: "tb-shift-w" }, h("span", { class: "k" }, t("top.shift")), h("span", { class: "v", id: "tb-shift" }, "—")),
         h("span", { id: "tb-started-w" }, h("span", { class: "k" }, t("top.started")), h("span", { class: "v num", id: "tb-started" }, "—")),
         h("span", { id: "tb-link-w", hidden: true }, h("span", { class: "k" }, t("line.link")), h("span", { class: "v", id: "tb-link" }, "—")),
-        st.cfg && st.cfg.dev_mode ? h("span", { class: "badge-dev" }, t("app.devBadge")) : null),
+        ),
       h("div", { class: "clock num", id: "tb-clock" }, "--:--:--"),
       h("div", { class: "icons" },
         h("button", { class: "ibtn", id: "btn-ui", onclick: toggleUi }, icon("expand")),
@@ -714,7 +714,12 @@
   // ---------------------------------------------------------------- settings
   function openSettings() {
     Sound.unlock();
-    openModal((d, close) => settingsRoot(d, close), { wide: true });
+    openModal((d, close) => settingsRoot(d, close), { wide: true, onClose: lockAdmin });
+  }
+  // closing the settings window locks them again: the next open asks for the password
+  function lockAdmin() {
+    if (st.admin.token) api("POST", "/api/v1/admin/logout", undefined, { admin: true }).catch(() => {});
+    st.admin.token = null;
   }
   function settingsRoot(d, close) {
     const body = h("div", { class: "stack" });
@@ -760,7 +765,7 @@
     function showMain() {
       if (!st.admin.token) return showLogin();
       if (st.admin.mustChange) return showChange();
-      const tabs = ["products", "workers", "shifts", "alerts", "system", "line", "ops", "history", "password"];
+      const tabs = ["products", "workers", "shifts", "alerts", "system", "signals", "line", "ops", "history", "password"];
       let cur = settingsTab || "products";
       const pane = h("div", { class: "pane" });
       const sess = h("div", { class: "sess" });
@@ -778,7 +783,7 @@
       body.replaceChildren(
         h("h2", {}, t("admin.title")),
         h("div", { class: "settings" }, h("div", {}, tabBar, h("div", { style: "height:10px" }), sess,
-          h("div", { style: "height:10px" }), h("button", { class: "btn ghost small", onclick: async () => { try { await api("POST", "/api/v1/admin/logout", undefined, { admin: true }); } catch (e) { /* ignore */ } st.admin.token = null; showLogin(); } }, t("btn.lock"))), pane),
+          h("div", { style: "height:10px" })), pane),
         h("div", { class: "row" }, h("button", { class: "btn blue", onclick: closeAll }, t("btn.close"))));
       drawTabs(); loadPane();
       stopTimer();
@@ -801,6 +806,112 @@
   const aa = (method, path, body) => api(method, path, body, { admin: true });
 
   const tabViews = {
+    async signals(pane, ctx) {
+      const cfg = await aa("GET", "/api/v1/admin/signals");
+      const root = h("div", {});
+      const suggestedPins = cfg.suggested_pins || [26, 19, 13, 6, 5, 22];
+      add(pane, root);
+      const fixed = !cfg.reconfigurable;
+      const chans = cfg.channels;
+      const kinds = [
+        { id: "gpio", label: t("admin.signals.kindGpio") },
+        { id: "evdev", label: t("admin.signals.kindUsb") },
+        { id: "serial", label: t("admin.signals.kindSerial"), soon: true },
+      ];
+      let kind = kinds.some((k) => k.id === cfg.source && !k.soon) ? cfg.source : "gpio";
+      const kindLabel = (id) => ({ gpio: t("admin.signals.kindGpio"), evdev: t("admin.signals.kindUsb"), serial: t("admin.signals.kindSerial"), simulated: t("admin.signals.kindSim") })[id] || "—";
+      const msg = h("p", { class: "err", hidden: true });
+      const pinIn = {}, keyIn = {}, levelCell = {}, countCell = {};
+      chans.forEach((c) => {
+        const suggested = suggestedPins[chans.indexOf(c) % suggestedPins.length];
+        pinIn[c.channel] = inp("number", (cfg.gpio.channels || {})[c.channel] ?? suggested, { min: "2", max: "27", step: "1", disabled: fixed });
+        keyIn[c.channel] = inp("text", (cfg.evdev.keys || {})[c.channel] ?? "", { maxlength: 40, disabled: fixed });
+        levelCell[c.channel] = h("span", { class: "v" }, "—");
+        countCell[c.channel] = h("span", { class: "v num" }, t("admin.signals.none"));
+      });
+      const device = inp("text", cfg.evdev.device ?? "", { maxlength: 120, disabled: fixed });
+      const statusBox = h("div", { class: "sig-status" });
+      const fields = h("div", {});
+      const drawFields = () => {
+        if (kind === "gpio") {
+          fields.replaceChildren(
+            h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, t("admin.signals.position")), h("th", {}, t("admin.signals.channel")), h("th", {}, t("admin.signals.pin")), h("th", {}, t("admin.signals.level")))),
+              h("tbody", {}, ...chans.map((c) => h("tr", {}, h("td", {}, c.position_name), h("td", {}, c.channel), h("td", {}, pinIn[c.channel]), h("td", {}, levelCell[c.channel]))))),
+            h("p", { class: "hint" }, t("admin.signals.pinHint")));
+        } else if (kind === "evdev") {
+          fields.replaceChildren(
+            field(t("admin.signals.device"), device),
+            h("p", { class: "hint" }, t("admin.signals.deviceHint")),
+            h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, t("admin.signals.position")), h("th", {}, t("admin.signals.channel")), h("th", {}, t("admin.signals.key")))),
+              h("tbody", {}, ...chans.map((c) => h("tr", {}, h("td", {}, c.position_name), h("td", {}, c.channel), h("td", {}, keyIn[c.channel]))))));
+        } else {
+          fields.replaceChildren(h("p", { class: "hint" }, t("admin.signals.serialLater")));
+        }
+      };
+      const kindBar = h("div", { class: "kind-list", role: "radiogroup" }, ...kinds.map((k) => h("label", { class: "kind" + (k.soon ? " soon" : "") },
+        h("input", { type: "radio", name: "sigkind", value: k.id, checked: kind === k.id, disabled: !!k.soon || fixed, onchange: () => { kind = k.id; drawFields(); } }),
+        h("span", {}, k.label))));
+
+      let testing = !!cfg.hardware.test.active;
+      const btnTest = h("button", { class: "btn blue", disabled: fixed, onclick: async () => {
+        try { const s = await aa("POST", "/api/v1/admin/signals/test", { on: !testing }); testing = !testing; paint(s); }
+        catch (e) { if (e.code === "token_invalid") return ctx.toLogin(t("admin.expired")); msg.hidden = false; msg.textContent = errText(e); }
+      } }, "");
+      const paint = (s) => {
+        const hw = s.hardware, levels = hw.levels || {}, test = hw.test || { counts: {}, last: {} };
+        testing = !!test.active;
+        btnTest.textContent = testing ? t("admin.signals.testStop") : t("admin.signals.testStart");
+        statusBox.replaceChildren(
+          hw.running ? h("span", { class: "chip running" }, t("admin.signals.running", { kind: kindLabel(hw.type) }))
+            : h("span", { class: "chip bad" }, hw.error ? t("admin.signals.error", { message: hw.error }) : t("admin.signals.notRunning")),
+          h("span", { class: "hint" }, " " + t("admin.signals.statusHint")));
+        chans.forEach((c) => {
+          const lv = levels[c.channel];
+          levelCell[c.channel].textContent = lv === undefined ? t("admin.signals.levelUnknown") : lv ? t("admin.signals.levelPressed") : t("admin.signals.levelOpen");
+          levelCell[c.channel].className = lv ? "v blue" : "v";
+          const n = (test.counts || {})[c.channel] || 0;
+          const iso = (test.last || {})[c.channel];
+          countCell[c.channel].textContent = n ? t("admin.signals.count", { n, time: new Date(iso).toLocaleTimeString("vi-VN") }) : t("admin.signals.none");
+        });
+      };
+      paint(cfg);
+      drawFields();
+
+      const save = h("button", { class: "btn blue", disabled: fixed, onclick: async () => {
+        const body = kind === "gpio"
+          ? { source: "gpio", gpio: { channels: Object.fromEntries(chans.map((c) => [c.channel, String(pinIn[c.channel].value).trim()])) } }
+          : { source: "evdev", evdev: { device: device.value.trim(), keys: Object.fromEntries(chans.map((c) => [c.channel, keyIn[c.channel].value.trim()])) } };
+        try { await aa("PUT", "/api/v1/admin/signals", body); toast(t("admin.saved")); ctx.reload(); }
+        catch (e) { if (e.code === "token_invalid") return ctx.toLogin(t("admin.expired")); msg.hidden = false; msg.textContent = errText(e); }
+      } }, t("admin.signals.save"));
+
+      root.replaceChildren(
+        h("h3", {}, t("admin.signals.title")),
+        h("p", { class: "hint" }, fixed ? t("admin.signals.fixed") : t("admin.signals.hint")),
+        statusBox,
+        h("h3", {}, t("admin.signals.kindTitle")),
+        kindBar,
+        fields,
+        msg,
+        h("div", { class: "row" }, save),
+        h("h3", {}, t("admin.signals.testTitle")),
+        h("p", { class: "hint" }, t("admin.signals.testHint")),
+        h("div", { class: "row", style: "justify-content:flex-start" }, btnTest),
+        h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, t("admin.signals.position")), h("th", {}, t("admin.signals.channel")), h("th", {}, t("admin.signals.countHead")))),
+          h("tbody", {}, ...chans.map((c) => h("tr", {}, h("td", {}, c.position_name), h("td", {}, c.channel), h("td", {}, countCell[c.channel]))))));
+      paint(cfg);
+
+      // live view: wiring state about 3 times a second; stops when the tab is left or the dialog closes
+      const timer = setInterval(async () => {
+        if (!root.isConnected) {
+          clearInterval(timer);
+          if (testing) aa("POST", "/api/v1/admin/signals/test", { on: false }).catch(() => {});
+          return;
+        }
+        try { paint(await aa("GET", "/api/v1/admin/signals")); } catch (e) { /* keep the last view */ }
+      }, 300);
+    },
+
     async products(pane, ctx) {
       const list = await api("GET", "/api/v1/products");
       const code = inp("text", "", { maxlength: 32 }), name = inp("text", "", { maxlength: 80 }), tact = inp("number", "", { step: "0.1", min: "0.1" });
@@ -920,7 +1031,23 @@
       const locked = !!(st.snap && st.snap.shift);
       const L = lineLocked();
       const chOf = (pid) => Object.entries(c.channel_map).filter(([, p]) => p === pid).map(([ch]) => ch).join(", ");
-      const rows = c.positions.map((p) => ({ id: p.id, name: inp("text", p.name, { disabled: locked }), deb: inp("number", p.debounce_s, { min: "0", step: "0.1", disabled: locked }), ch: inp("text", chOf(p.id), { disabled: locked }) }));
+      const posRows = c.positions.map((p) => ({ id: p.id, name: inp("text", p.name, { disabled: locked }), deb: inp("number", p.debounce_s, { min: "0", step: "0.1", disabled: locked }), ch: inp("text", chOf(p.id), { disabled: locked }) }));
+      const posBody = h("tbody", {});
+      const drawPosRows = () => posBody.replaceChildren(...posRows.map((r) => h("tr", {}, h("td", {}, r.id), h("td", {}, r.name), h("td", {}, r.deb), h("td", {}, r.ch))));
+      drawPosRows();
+      const posCount = inp("number", c.positions.length, { min: "1", max: "4", step: "1", disabled: locked });
+      posCount.addEventListener("change", () => {
+        const n = Math.min(4, Math.max(1, Math.round(+posCount.value || 1)));
+        posCount.value = n;
+        while (posRows.length < n) {
+          let k = posRows.length + 1;
+          const taken = new Set(posRows.map((r) => r.id));
+          while (taken.has("p" + k)) k++;
+          posRows.push({ id: "p" + k, name: inp("text", "Vị trí " + k), deb: inp("number", 1, { min: "0", step: "0.1" }), ch: inp("text", "ch" + k) });
+        }
+        posRows.splice(n);
+        drawPosRows();
+      });
       const lineName = inp("text", c.line_name, { maxlength: 60, disabled: L }), stationName = inp("text", c.station_name, { maxlength: 60 });
       const chart = inp("number", c.chart_points, { min: "1", max: "5000" });
       const layout = h("select", {}, h("option", { value: "horizontal", selected: c.layout === "horizontal" }, t("admin.system.layoutH")), h("option", { value: "vertical", selected: c.layout === "vertical" }, t("admin.system.layoutV")));
@@ -935,8 +1062,9 @@
         h("div", { class: "grid2" }, field(t("admin.system.lineName"), lineName), field(t("admin.system.stationName"), stationName)),
         locked ? h("p", { class: "hint" }, t("admin.system.lockedByShift")) : h("p", { class: "hint" }, t("admin.system.positionsHint")),
         h("h3", {}, t("admin.system.positions")),
+        field(t("admin.system.posCount"), posCount),
         h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, t("admin.system.posId")), h("th", {}, t("admin.system.posName")), h("th", {}, t("admin.system.debounce")), h("th", {}, t("admin.system.channel")))),
-          h("tbody", {}, ...rows.map((r) => h("tr", {}, h("td", {}, r.id), h("td", {}, r.name), h("td", {}, r.deb), h("td", {}, r.ch))))),
+          posBody),
         h("div", { class: "grid2" }, field(t("admin.system.chartPoints"), chart), field(t("admin.system.layout"), layout)),
         h("h3", {}, t("admin.system.holdReasons")),
         h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, t("admin.system.reasonCode")), h("th", {}, t("admin.system.reasonLabel")), h("th", {}, t("admin.system.reasonNote")), h("th", {}))), rtab),
@@ -949,8 +1077,8 @@
             patch.hold_reasons = reasons.map((r) => ({ code: r.code.value.trim(), label: r.label.value.trim(), requires_note: r.note.checked }));
           }
           if (!locked) {
-            patch.positions = rows.map((r) => ({ id: r.id, name: r.name.value, debounce_s: +r.deb.value }));
-            const cm = {}; rows.forEach((r) => r.ch.value.split(",").map((x) => x.trim()).filter(Boolean).forEach((ch) => { cm[ch] = r.id; }));
+            patch.positions = posRows.map((r) => ({ id: r.id, name: r.name.value, debounce_s: +r.deb.value }));
+            const cm = {}; posRows.forEach((r) => r.ch.value.split(",").map((x) => x.trim()).filter(Boolean).forEach((ch) => { cm[ch] = r.id; }));
             patch.channel_map = cm;
           }
           try { await aa("PUT", "/api/v1/admin/settings", patch); await loadConfig(); toast(t("admin.saved")); }

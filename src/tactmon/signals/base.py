@@ -41,6 +41,10 @@ class SignalSource(ABC):
         if cb is not None:
             cb(SignalEvent(channel_id, self._clock.now()))
 
+    def levels(self) -> dict[str, bool]:
+        """Channel -> pressed right now, for the hardware check. Sources that cannot tell return {}."""
+        return {}
+
     @abstractmethod
     def _start(self) -> None: ...
 

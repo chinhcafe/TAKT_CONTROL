@@ -26,7 +26,7 @@ py -3.14 -m venv .venv
 .venv\Scripts\python -m pytest -q
 .venv\Scripts\python -m tactmon --config config/demo.yaml --db data/demo.db --sim-speed 30 --sim-start 11:44 --random-sim
 ```
-Mở http://127.0.0.1:8000. Chế độ thử nghiệm có công nhân ngẫu nhiên mô phỏng nhiễu, kẹt, chờ, đổi mã. Mật khẩu leader lần đầu: `admin` (bắt buộc đổi). Quên mật khẩu: `bash deploy/pi/task.sh password reset` (chi tiết: docs/DEPLOY_PI.md mục 7).
+Mở http://127.0.0.1:8000. Chế độ thử nghiệm có công nhân ngẫu nhiên mô phỏng nhiễu, kẹt, chờ, đổi mã. Mật khẩu leader lần đầu: `admin` (bắt buộc đổi). Quên mật khẩu: `bash deploy/pi/takt.sh password reset` (chi tiết: docs/DEPLOY_PI.md mục 7).
 
 Thử **cả dây chuyền** (hub + 3 trạm là 3 tiến trình, tự ghép, tự chạy):
 
@@ -54,7 +54,7 @@ deploy\windows\deploy_to_pi.bat verify all           :: kiểm thử GPIO, evdev
 deploy\windows\deploy_to_pi.bat verify line          :: chỉ phần dây chuyền (hub + 3 trạm trên Pi)
 deploy\windows\deploy_to_pi.bat get VERSION          :: lấy file từ Pi về history\pi_get\
 ```
-Trên chính Pi, mọi việc hằng ngày là một lệnh: `bash deploy/pi/task.sh` (menu) hoặc `deploy/pi/task.sh help`. `pi_setup.sh`, `pi_test.sh`, `pi_run.sh` trong `deploy/pi/` là các lối tắt của `task.sh`.
+Trên chính Pi, mọi việc hằng ngày là một lệnh: `bash deploy/pi/takt.sh` (menu) hoặc `deploy/pi/takt.sh help`. `pi_setup.sh`, `pi_test.sh`, `pi_run.sh` trong `deploy/pi/` là các lối tắt của `takt.sh`.
 Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md). Kết quả đã kiểm thử trên Pi 400 thật: [docs/PI_TEST_REPORT.md](docs/PI_TEST_REPORT.md).
 
 > GPIO của Pi chỉ chịu **3,3 V**. Tín hiệu nhà máy 12/24 V phải qua optocoupler hoặc relay.

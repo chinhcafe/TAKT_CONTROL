@@ -18,7 +18,7 @@ from .config import Settings, load_settings
 from .core.clock import ScaledClock, SystemClock
 from .service.auth import AdminAuth
 from .service.controller import StationController
-from .signals import SimulatedSource, build_source
+from .signals.host import SignalHost
 from .storage.repository import Repository
 
 log = logging.getLogger("tactmon")
@@ -35,15 +35,15 @@ def build_app(settings: Settings, clock=None, random_sim: bool = False, seed: in
     repo = Repository(settings.db_path)
     ctrl = StationController(settings, repo, clock, rng=random.Random(seed))
     auth = AdminAuth(repo, clock, settings)
-    source = build_source(settings, clock)
+    host = SignalHost(clock, ctrl.handle_signal, cfg=settings.signals)
     sim = None
     if settings.dev_mode:
         seed_demo_data(ctrl)
-        if isinstance(source, SimulatedSource):
+        if settings.signals.source == "simulated":
             from .devsim import SimProfile
 
             profile = SimProfile(mean_pct=sim_mean_pct) if sim_mean_pct else None
-            sim = RandomSignalSimulator(ctrl, source, clock, random.Random(seed), profile)
+            sim = RandomSignalSimulator(ctrl, _HostTrigger(host), clock, random.Random(seed), profile)
     from .hub.auth import HubAuth
     from .hub.service import HubService
     from .hub.store import HubStore
@@ -53,9 +53,21 @@ def build_app(settings: Settings, clock=None, random_sim: bool = False, seed: in
     if settings.hub.enabled:  # this station is also the line hub
         store = HubStore(repo, clock)
         hub = (store, HubAuth(store, clock, settings), HubService(store, settings, clock))
-    app = create_app(settings, ctrl, auth, source=source, sim=sim, autostart_sim=random_sim,
+    app = create_app(settings, ctrl, auth, signals=host, sim=sim, autostart_sim=random_sim,
                      line_hub=hub, sync=LineSync(ctrl))
-    return app, ctrl, source, sim
+    return app, ctrl, host, sim
+
+
+class _HostTrigger:
+    """The random simulator fires simulated signals through whatever source the host runs now."""
+
+    def __init__(self, host: SignalHost) -> None:
+        self._host = host
+
+    def trigger(self, channel: str) -> None:
+        source = self._host.source
+        if source is not None and hasattr(source, "trigger"):
+            source.trigger(channel)
 
 
 def main(argv: list[str] | None = None) -> int:

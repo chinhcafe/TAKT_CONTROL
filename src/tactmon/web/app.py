@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__
-from ..config import ConfigError, Settings
+from ..config import SUGGESTED_GPIO_PINS, ConfigError, Settings, signals_from_patch
 from ..core.breaks import BreakWindow, parse_hhmm
 from ..core.models import (
     HoldActive,
@@ -49,6 +49,7 @@ from ..hub.store import (
     UnknownStation,
 )
 from ..service.sync import LineSync, SyncError
+from ..signals.host import SignalHost, SignalStartError
 from ..service.controller import (
     ManagedByLine,
     NoActiveShift,
@@ -174,6 +175,17 @@ class ManualBody(BaseModel):
     restart_cycle: bool = False
 
 
+class SignalsBody(BaseModel):
+    source: str | None = None
+    gpio: dict[str, Any] | None = None
+    evdev: dict[str, Any] | None = None
+    serial: dict[str, Any] | None = None
+
+
+class SignalTestBody(BaseModel):
+    on: bool
+
+
 class SignalBody(BaseModel):
     channel: str
 
@@ -266,11 +278,15 @@ def create_app(
     source: Any = None,
     sim: Any = None,
     autostart_sim: bool = False,
+    signals: SignalHost | None = None,
     line_hub: tuple[HubStore, HubAuth, HubService] | None = None,
     sync: LineSync | None = None,
 ) -> FastAPI:
     hub = Hub(ctrl)
     window = WindowBridge(ctrl.clock)
+    if signals is None and source is not None:
+        signals = SignalHost(ctrl.clock, ctrl.handle_signal, source=source)
+    host = signals
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -286,8 +302,8 @@ def create_app(
                     log.exception("heartbeat failed")
 
         tasks.append(asyncio.create_task(beat()))
-        if source is not None:
-            source.start(ctrl.handle_signal)
+        if host is not None:
+            host.start()
         if sim is not None and autostart_sim:
             sim.start()
         if sync is not None:
@@ -301,8 +317,8 @@ def create_app(
                 t.cancel()
             if sim is not None:
                 sim.stop()
-            if source is not None:
-                source.stop()
+            if host is not None:
+                host.stop()
 
     app = FastAPI(title="Tact Monitor", version="0.2.0", lifespan=lifespan)
 
@@ -332,6 +348,48 @@ def create_app(
     def admin(x_admin_token: str | None = Header(default=None)) -> str:
         auth.check(x_admin_token)
         return x_admin_token or ""
+
+    # ------------------------------------------------------ signal source ----
+    def _signals_view() -> dict:
+        cfg = settings.signals
+        names = {p.position_id: p.name for p in settings.positions}
+        hardware = host.status() if host is not None else {
+            "type": "none", "running": False, "error": None, "levels": {},
+            "test": {"active": False, "counts": {}, "last": {}}}
+        return {
+            "source": cfg.source, "gpio": cfg.gpio, "evdev": cfg.evdev, "serial": cfg.serial,
+            "channels": [{"channel": ch, "position": pos, "position_name": names.get(pos, pos)}
+                         for ch, pos in cfg.channel_map.items()],
+            "reconfigurable": host is not None and host.reconfigurable,
+            "suggested_pins": list(SUGGESTED_GPIO_PINS),
+            "hardware": hardware,
+        }
+
+    @app.get("/api/v1/admin/signals")
+    def get_signals(_: str = Depends(admin)) -> dict:
+        return _signals_view()
+
+    @app.put("/api/v1/admin/signals")
+    def put_signals(body: SignalsBody, _: str = Depends(admin)) -> dict:
+        if host is None or not host.reconfigurable:
+            raise SettingsLocked("the signal source is fixed in this run")
+        if ctrl.shift_is_open():
+            raise SettingsLocked("end the current shift before changing the signal source")
+        patch = body.model_dump(exclude_none=True)
+        candidate = signals_from_patch(settings.signals, patch)  # ConfigError -> 422, nothing changed
+        host.apply(candidate)  # SignalStartError -> previous source kept running
+        ctrl.set_tunables({"signals": patch})  # persisted; applied again at every start-up
+        return _signals_view()
+
+    @app.post("/api/v1/admin/signals/test")
+    def signals_test(body: SignalTestBody, _: str = Depends(admin)) -> dict:
+        if host is None:
+            raise NotFound("no signal source")
+        if body.on:
+            host.test_start()
+        else:
+            host.test_stop()
+        return _signals_view()
 
     # ------------------------------------------------------- public (v1) ----
     @app.get("/api/v1/config")
@@ -475,7 +533,13 @@ def create_app(
 
     @app.put("/api/v1/admin/settings")
     def admin_put_settings(patch: dict, _: str = Depends(admin)) -> dict:
-        return ctrl.set_tunables(patch)
+        result = ctrl.set_tunables(patch)
+        if host is not None and host.reconfigurable and "channel_map" in patch:
+            try:  # the channels changed: the running source must listen to the new set
+                host.apply(settings.signals)
+            except SignalStartError as exc:  # saved; the signals tab shows the error and fixes the pin
+                log.warning("positions saved, but the signal source did not follow: %s", exc)
+        return result
 
     @app.post("/api/v1/admin/products")
     def admin_product(body: ProductBody, _: str = Depends(admin)) -> dict:
@@ -557,9 +621,10 @@ def create_app(
 
         @app.post("/api/dev/signal")
         def dev_signal(body: SignalBody) -> dict:
-            if source is None or not hasattr(source, "trigger"):
+            current = host.source if host is not None else None
+            if current is None or not hasattr(current, "trigger"):
                 raise NotFound("no simulated source")
-            source.trigger(body.channel)
+            current.trigger(body.channel)
             return {"ok": True}
 
         @app.get("/api/dev/sim")

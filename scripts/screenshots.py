@@ -407,9 +407,56 @@ def scene_about(pw) -> None:
         proc.kill()
 
 
+def scene_signals(pw) -> None:
+    """Settings -> Tín hiệu: the signal source tab at the smallest supported size and at the standard size."""
+    tmp = Path(tempfile.mkdtemp(prefix="tactmon_shots_"))
+    proc = start_server(tmp / "signals.db", speed=1, start="10:00")
+    browser = pw.chromium.launch(channel="msedge")
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 640})
+        page.goto(BASE)
+        page.wait_for_selector("#tb-clock")
+        page.click('button[aria-label="Cài đặt"]')
+        page.wait_for_selector('input[type="password"]')
+        page.fill('input[type="password"]', "admin")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Bắt buộc đổi mật khẩu mặc định")
+        pws = page.locator('.dlg input[type="password"]')
+        pws.nth(0).fill("admin")
+        pws.nth(1).fill(PW_NEW)
+        pws.nth(2).fill(PW_NEW)
+        page.click(".dlg .btn.blue:has-text('Lưu')")
+        page.wait_for_selector(".tab")
+        # two positions: the signals tab must then list two channels
+        page.click(".tab:has-text('Hệ thống')")
+        page.wait_for_selector("text=Số vị trí trên trạm")
+        page.locator('.dlg input[type="number"][max="4"]').fill("2")
+        page.keyboard.press("Tab")
+        page.click(".dlg .btn.blue:has-text('Lưu')")
+        time.sleep(0.8)
+        page.click(".tab:has-text('Tín hiệu')")
+        page.wait_for_selector("text=Tín hiệu hoàn thành sản phẩm")
+        page.wait_for_selector("td:has-text('ch2')")
+        time.sleep(0.8)  # a few live refreshes of the wiring state
+        shot(page, "44_signals_tab", (1000, 640))
+        shot(page, "45_signals_tab", (1366, 768))
+        page.click(".dlg .btn.blue:has-text('Bắt đầu kiểm tra')")
+        page.wait_for_selector("text=Dừng kiểm tra")
+        shot(page, "46_signals_test", (1366, 768))
+        # closing the settings window locks them: reopening asks for the password again
+        page.click(".dlg .btn.blue:has-text('Đóng')")
+        page.wait_for_selector(".dlg", state="detached")
+        page.click('button[aria-label="Cài đặt"]')
+        page.wait_for_selector('input[type="password"]')
+        assert page.locator('input[type="password"]').count() == 1
+    finally:
+        browser.close()
+        proc.kill()
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    which = sys.argv[1:] or ["main", "alerts", "line", "about"]
+    which = sys.argv[1:] or ["main", "alerts", "line", "about", "signals"]
     with sync_playwright() as pw:
         if "main" in which:
             scene_main(pw)
@@ -419,6 +466,8 @@ def main() -> int:
             scene_line(pw)
         if "about" in which:
             scene_about(pw)
+        if "signals" in which:
+            scene_signals(pw)
     return 0
 
 

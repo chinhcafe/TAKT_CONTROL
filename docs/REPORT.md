@@ -9,7 +9,7 @@ Ngày: 2026-11-13 · Bản: v0.2.0 · Gồm vòng 1 (engine, giao diện, cài �
 | Kiểm thử tự động trên PC | **135 test đạt** (~27 s) |
 | Kiểm thử trên **Raspberry Pi 400 thật** (Python 3.11.2) | 135/135 test đạt; GPIO thật, evdev thật, e2e 29/29, hiệu năng, **dây chuyền 3 tiến trình 15/15**, giao diện trên màn hình thật: xem [PI_TEST_REPORT.md](PI_TEST_REPORT.md) |
 | Ca mô phỏng ngẫu nhiên 8 giờ | engine = log, các nhóm thời gian cộng đúng: xem mục 4 |
-| Công cụ triển khai Pi | `deploy\windows\deploy_to_pi.bat` + `deploy/pi/task.sh` + `tools/pi_verify.py` |
+| Công cụ triển khai Pi | `deploy\windows\deploy_to_pi.bat` + `deploy/pi/takt.sh` + `tools/pi_verify.py` |
 | Chưa kiểm chứng | pywebview/ghim cửa sổ (cần X11), WebAudio ra loa, cảm biến/cáp thật, tự chạy sau reboot Pi, **dây chuyền nhiều Pi thật qua LAN** (mới thử nhiều tiến trình trên một máy) |
 
 ## 2. Vòng 2: đối chiếu từng yêu cầu
@@ -21,7 +21,7 @@ Ngày: 2026-11-13 · Bản: v0.2.0 · Gồm vòng 1 (engine, giao diện, cài �
 | Dữ liệu lưu đủ dây chuyền, trạm, công nhân, sản phẩm + lý lịch sản xuất | Schema v3: `events`, `runs`, `holds` mang dây chuyền/trạm/vị trí/công nhân/sản phẩm; CSV và tổng kết có đủ; lịch sử không bị ghi đè khi sửa danh sách sau này | `test_every_record_carries_line_station_position_worker_product`, `test_history_keeps_the_names_of_the_time_even_after_edits`, `test_csv_and_summary_have_the_full_production_record` |
 | **2. Công nhân chọn chuyển sản phẩm**, các trạm đổi vào lúc khác nhau | Nút **Đổi sản phẩm** (dừng + chọn sản phẩm mới, đánh dấu "Vừa chạy"); các vị trí độc lập hoàn toàn | ảnh 11, 12, 13; `test_stations_change_product_at_different_times`; e2e trên Pi |
 | **3. Giao diện compact** cho màn vận hành, đủ thông tin, mặc định khi mở app, nút chuyển qua lại; không áp dụng cho đăng nhập vào ca / kết thúc ca / cài đặt | Compact (820×560 cho 2 vị trí) giữ đủ mọi chỉ số; nút ở thanh trên cùng; cửa sổ tự đổi cỡ; các màn khác luôn kiểu đầy đủ | ảnh 05–10, 13, 14, 25–27, 30; `test_window_is_resized_...` |
-| **4. Thử trên Pi thật qua SSH** (dùng chung Pi với S-DESK), công cụ chép/triển khai | `deploy_to_pi.bat` + `task.sh` học từ S-DESK; chạy đủ bộ kiểm thử trên Pi | [PI_TEST_REPORT.md](PI_TEST_REPORT.md) |
+| **4. Thử trên Pi thật qua SSH** (dùng chung Pi với S-DESK), công cụ chép/triển khai | `deploy_to_pi.bat` + `takt.sh` học từ S-DESK; chạy đủ bộ kiểm thử trên Pi | [PI_TEST_REPORT.md](PI_TEST_REPORT.md) |
 | **5. Cài đặt chung theo dây chuyền + thu thập dữ liệu** (vòng 2: chỉ thảo luận; vòng 3: đã triển khai) | xem mục 2b | [DE_XUAT_DAY_CHUYEN.md](DE_XUAT_DAY_CHUYEN.md), `tests/test_hub.py`, `verify line` |
 
 ### 2b. Vòng 3: dây chuyền và hub (theo 7 câu trả lời của bạn)

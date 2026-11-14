@@ -58,6 +58,9 @@ class GpioSource(SignalSource):
             self._buttons.append(btn)
         log.info("GPIO source started: %s (bounce %.0f ms)", self.channels, self.bounce_time * 1000)
 
+    def levels(self) -> dict[str, bool]:
+        return {ch: bool(btn.is_pressed) for ch, btn in zip(self.channels, self._buttons)}
+
     def _stop(self) -> None:
         for b in self._buttons:
             try:

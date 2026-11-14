@@ -58,12 +58,13 @@ class HubSettings:
 
 @dataclass
 class SignalsConfig:
-    source: str = "simulated"  # simulated | gpio | evdev
+    source: str = "simulated"  # simulated | gpio | evdev (USB keyboard-type device) | serial (USB-serial lines, framework)
     # channel id -> position id. Change wiring here, never in code.
     channel_map: dict[str, str] = field(default_factory=lambda: {"ch1": "p1"})
     simulated: dict[str, Any] = field(default_factory=lambda: {"keys": {"1": "ch1"}})
     gpio: dict[str, Any] = field(default_factory=dict)
     evdev: dict[str, Any] = field(default_factory=dict)
+    serial: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -132,8 +133,8 @@ def _hold_reasons(raw: list[dict[str, Any]]) -> list[HoldReason]:
 
 def validate(s: Settings) -> Settings:
     ids = [p.position_id for p in s.positions]
-    if not ids:
-        raise ConfigError("at least one position is required")
+    if not 1 <= len(ids) <= MAX_POSITIONS:
+        raise ConfigError(f"a station has 1 to {MAX_POSITIONS} positions (got {len(ids)})")
     if len(set(ids)) != len(ids):
         raise ConfigError("position ids must be unique")
     for pid in ids:
@@ -203,12 +204,102 @@ def load_settings(path: str | Path | None = None) -> Settings:
                 simulated=sig.get("simulated", base.simulated),
                 gpio=sig.get("gpio", base.gpio),
                 evdev=sig.get("evdev", base.evdev),
+                serial=sig.get("serial", base.serial),
             )
     return validate(s)
 
 
+# ----------------------------------------------------------- signal source --
+SIGNAL_SOURCES = ("simulated", "gpio", "evdev", "serial")
+SIGNAL_PATCH_KEYS = ("source", "gpio", "evdev", "serial")
+GPIO_PINS = range(2, 28)  # BCM numbers 2..27 (0 and 1 carry the HAT EEPROM)
+SUGGESTED_GPIO_PINS = (26, 19, 13, 6, 5, 22)  # free general-purpose pins, handed out to new channels in this order
+MAX_POSITIONS = 4  # positions per station
+
+
+def signals_to_dict(sig: SignalsConfig) -> dict[str, Any]:
+    return {"source": sig.source, "gpio": dict(sig.gpio), "evdev": dict(sig.evdev), "serial": dict(sig.serial)}
+
+
+def _int(value: Any, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).strip().lstrip("-").isdigit():
+        raise ConfigError(f"{what} must be a whole number")
+    return int(value)
+
+
+def signals_from_patch(base: SignalsConfig, patch: dict[str, Any]) -> SignalsConfig:
+    """The signal configuration with `patch` applied (keys: source, gpio, evdev, serial). Raises ConfigError."""
+    unknown = set(patch) - set(SIGNAL_PATCH_KEYS)
+    if unknown:
+        raise ConfigError(f"unknown signals key(s): {', '.join(sorted(unknown))}")
+    out = SignalsConfig(source=str(patch.get("source", base.source)), channel_map=dict(base.channel_map),
+                        simulated=dict(base.simulated), gpio=dict(base.gpio), evdev=dict(base.evdev), serial=dict(base.serial))
+    if "gpio" in patch:
+        out.gpio = {**out.gpio, **dict(patch["gpio"])}
+        if "channels" in patch["gpio"]:
+            out.gpio["channels"] = {str(c): _int(p, f"gpio pin of {c}") for c, p in dict(patch["gpio"]["channels"]).items()}
+    if "evdev" in patch:
+        out.evdev = {**out.evdev, **dict(patch["evdev"])}
+        if "keys" in patch["evdev"]:
+            out.evdev["keys"] = {str(c): str(k).strip() for c, k in dict(patch["evdev"]["keys"]).items()}
+    if "serial" in patch:
+        out.serial = {**out.serial, **dict(patch["serial"])}
+        if "codes" in patch["serial"]:
+            out.serial["codes"] = {str(c): str(k).strip() for c, k in dict(patch["serial"]["codes"]).items()}
+        if "baudrate" in patch["serial"]:
+            out.serial["baudrate"] = _int(patch["serial"]["baudrate"], "serial baudrate")
+    validate_signals(out)
+    return out
+
+
+def validate_signals(sig: SignalsConfig) -> None:
+    """Checks that need no hardware: every mapped channel has a usable pin / key / code for the chosen source."""
+    if sig.source not in SIGNAL_SOURCES:
+        raise ConfigError(f"signals.source must be one of: {', '.join(SIGNAL_SOURCES)}")
+    channels = list(sig.channel_map)
+    if sig.source == "gpio":
+        pins = sig.gpio.get("channels", {})
+        missing = [c for c in channels if c not in pins]
+        if missing:
+            raise ConfigError(f"gpio: no pin for {', '.join(missing)}")
+        for c in channels:
+            if pins[c] not in GPIO_PINS:
+                raise ConfigError(f"gpio: pin {pins[c]} of {c} is not a BCM number 2..27")
+        used = [pins[c] for c in channels]
+        if len(set(used)) != len(used):
+            raise ConfigError("gpio: two channels share one pin")
+    elif sig.source == "evdev":
+        if not str(sig.evdev.get("device", "")).strip():
+            raise ConfigError("evdev: device path is required (e.g. /dev/input/by-id/...)")
+        keys = sig.evdev.get("keys", {})
+        missing = [c for c in channels if c not in keys]
+        if missing:
+            raise ConfigError(f"evdev: no key for {', '.join(missing)}")
+    elif sig.source == "serial":
+        if not str(sig.serial.get("port", "")).strip():
+            raise ConfigError("serial: port is required (e.g. /dev/ttyUSB0)")
+        if int(sig.serial.get("baudrate", 9600)) <= 0:
+            raise ConfigError("serial: baudrate must be > 0")
+        codes = sig.serial.get("codes", {})
+        missing = [c for c in channels if c not in codes.values()]
+        if missing:
+            raise ConfigError(f"serial: no code for {', '.join(missing)}")
+
+
+
+def _fill_gpio_pins(sig: SignalsConfig) -> None:
+    """A channel added with the positions gets the next free suggested pin, so adding a position never fails."""
+    pins = dict(sig.gpio.get("channels", {}))
+    used = {int(p) for ch, p in pins.items() if ch in sig.channel_map}
+    free = [p for p in SUGGESTED_GPIO_PINS if p not in used]
+    for ch in sig.channel_map:
+        if ch not in pins and free:
+            pins[ch] = free.pop(0)
+    sig.gpio = {**sig.gpio, "channels": pins}
+
+
 # ------------------------------------------------------------------ tunables --
-TUNABLE_KEYS = ("line_name", "station_name", "positions", "channel_map", "alerts", "limits", "sound", "hold_reasons", "chart_points", "layout")
+TUNABLE_KEYS = ("line_name", "station_name", "positions", "channel_map", "alerts", "limits", "sound", "hold_reasons", "chart_points", "layout", "signals")
 
 
 def tunables_to_dict(s: Settings) -> dict[str, Any]:
@@ -236,6 +327,7 @@ def tunables_to_dict(s: Settings) -> dict[str, Any]:
         ],
         "chart_points": s.chart_points,
         "layout": s.layout,
+        "signals": signals_to_dict(s.signals),
     }
 
 
@@ -267,10 +359,14 @@ def apply_tunables(s: Settings, patch: dict[str, Any]) -> None:
             draft.chart_points = int(patch["chart_points"])
         if "layout" in patch:
             draft.layout = str(patch["layout"])
+        if "signals" in patch:
+            draft.signals = signals_from_patch(draft.signals, dict(patch["signals"]))
     except (TypeError, KeyError, ValueError) as exc:
         raise ConfigError(f"invalid setting: {exc}") from exc
+    if draft.signals.source == "gpio":
+        _fill_gpio_pins(draft.signals)
     validate(draft)
     for key in ("line_name", "station_name", "positions", "alerts", "limits", "sound", "hold_reasons",
                 "chart_points", "layout"):
         setattr(s, key, getattr(draft, key))
-    s.signals.channel_map = draft.signals.channel_map
+    s.signals = draft.signals

@@ -22,12 +22,12 @@ deploy\windows\deploy_to_pi.bat test                   :: pytest trên Pi (kiể
 deploy\windows\deploy_to_pi.bat verify all             :: env, gpio (cạnh thật qua pinctrl), evdev (uinput), e2e, perf
 deploy\windows\deploy_to_pi.bat verify ui              :: mở giao diện trên màn hình Pi, chụp ảnh (grim)
 deploy\windows\deploy_to_pi.bat run | stop | window | shot | logs | fetch | shell
-deploy\windows\deploy_to_pi.bat sh status              :: chạy lệnh của deploy/pi/task.sh trên Pi, không chép mã
+deploy\windows\deploy_to_pi.bat sh status              :: chạy lệnh của deploy/pi/takt.sh trên Pi, không chép mã
 deploy\windows\deploy_to_pi.bat get <đường-dẫn>        :: lấy file/thư mục từ Pi về history\pi_get\
 ```
 Mỗi lệnh chép mã mới trước. Pi ghi `~/TAKT_CONTROL/.push_manifest` (danh sách file đã chép): lần sau, file có trong danh sách cũ mà đã bị xóa trên PC cũng bị xóa trên Pi. File Pi tự tạo (`history`, `data`, `config/config.yaml`, `.venv`) không bao giờ bị đụng.
 
-Trên Pi, lệnh gom là `deploy/pi/task.sh` (từ gốc dự án có lối tắt `bash deploy/pi/task.sh`; `bash deploy/pi/task.sh help` có hướng dẫn chi tiết theo thứ tự). `deploy/pi/pi_setup.sh`, `pi_test.sh`, `pi_run.sh` là lối tắt tới `install`, `verify`/`test`, `run`. Bẫy đã gặp và đã được công cụ xử lý: `~/socket.py` che thư viện chuẩn nếu chạy python ở thư mục home (luôn `cd` vào dự án), CRLF trong script, `/usr/sbin` không có trong PATH qua SSH, `websockets` cũ của Debian (đã khai báo `websockets>=13`). Chi tiết và kết quả: [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
+Trên Pi, lệnh gom là `deploy/pi/takt.sh` (từ gốc dự án có lối tắt `bash deploy/pi/takt.sh`; `bash deploy/pi/takt.sh help` có hướng dẫn chi tiết theo thứ tự). `deploy/pi/pi_setup.sh`, `pi_test.sh`, `pi_run.sh` là lối tắt tới `install`, `verify`/`test`, `run`. Bẫy đã gặp và đã được công cụ xử lý: `~/socket.py` che thư viện chuẩn nếu chạy python ở thư mục home (luôn `cd` vào dự án), CRLF trong script, `/usr/sbin` không có trong PATH qua SSH, `websockets` cũ của Debian (đã khai báo `websockets>=13`). Chi tiết và kết quả: [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
 
 ## 1. Cài đặt tự động
 
@@ -110,6 +110,20 @@ signals:
 
 Dịch vụ chạy bằng user có nhóm `input` (script đã thêm). Rút/cắm lại thiết bị: phần mềm tự kết nối lại sau ~2 giây.
 
+## 4b. Công tắc hoàn thành sản phẩm (chân GPIO hoặc USB)
+
+Cài đặt (nút bánh răng, mật khẩu quản trị) → tab **Tín hiệu**:
+
+- **Chân GPIO trên Pi**: mỗi vị trí một chân BCM (2 đến 27; không dùng 0 và 1). Công tắc nối giữa chân và GND. Chân được kéo lên trong máy (pull-up), nên công tắc hở là "Hở", nhấn xuống là "Đang nối GND". Đấu ví dụ: vị trí 1 dùng chân 26, vị trí 2 dùng chân 19.
+- **USB (công tắc gõ phím)**: công tắc đạp hoặc nút USB giả làm bàn phím. Nhập đường dẫn `/dev/input/by-id/...` và phím phát ra cho từng kênh.
+- **USB serial**: khung cấu hình đã có, chưa nối với phần cứng (sắp có).
+
+Đổi loại hoặc chân có hiệu lực ngay, không cần khởi động lại. Không đổi được khi đang có ca; nếu chân mới không chạy được, máy giữ nguồn cũ và báo lỗi.
+
+**Kiểm tra phần cứng** (cùng tab): bấm "Bắt đầu kiểm tra", rồi nhấn từng công tắc. Bảng cho thấy số lần nhận được theo vị trí và trạng thái chân ngay lúc này. Trong lúc kiểm tra, các lần nhấn chỉ được đếm, không tính sản phẩm; bấm "Dừng kiểm tra" để trở lại làm việc bình thường.
+
+Lưu ý: chân GPIO của Pi chỉ chịu **3,3 V**. Tín hiệu 12 V / 24 V của nhà máy phải qua optocoupler hoặc relay.
+
 ## 5. Giờ hệ thống (Pi không có RTC)
 
 Pi không có pin đồng hồ: khi mới bật nguồn mà chưa có mạng, giờ có thể sai cho tới khi NTP đồng bộ.
@@ -126,12 +140,12 @@ Trạng thái ca được lưu liên tục (mỗi thao tác và mỗi `heartbeat
 
 - **Lần đầu**: mật khẩu mặc định là `admin`. Ứng dụng bắt buộc đổi ở lần đăng nhập đầu (ít nhất 6 ký tự, khác `admin`). Có thể đặt ngay trên Pi, không cần mở giao diện:
   ```bash
-  cd ~/TAKT_CONTROL && bash deploy/pi/task.sh password set        # hỏi mật khẩu hiện tại (admin), mật khẩu mới hai lần
+  cd ~/TAKT_CONTROL && bash deploy/pi/takt.sh password set        # hỏi mật khẩu hiện tại (admin), mật khẩu mới hai lần
   ```
-  Trong menu của `task.sh`: mục **2** (đặt mật khẩu trạm).
+  Trong menu của `takt.sh`: mục **2** (đặt mật khẩu trạm).
 - **Sai 5 lần** thì khóa 30 giây. Phiên đăng nhập hết hạn sau 2 phút không thao tác. Mật khẩu chỉ lưu dạng băm scrypt.
 - **Hub (dây chuyền)**: tài khoản `admin` của hub có mật khẩu riêng: `password set --hub` (menu **14**). Các leader khác không bị ảnh hưởng.
-- **Quên mật khẩu**: chạy `bash deploy/pi/task.sh password reset` (menu **13** cho trạm, **14** chọn "reset" cho hub). Lệnh đặt tài khoản về `admin` và bắt buộc đổi ở lần đăng nhập tới. Lệnh chạy trên chính máy (SSH hoặc màn hình Pi), nên người ngoài không đặt lại được qua mạng. Đặt lại không xóa dữ liệu ca hay cấu hình.
+- **Quên mật khẩu**: chạy `bash deploy/pi/takt.sh password reset` (menu **13** cho trạm, **14** chọn "reset" cho hub). Lệnh đặt tài khoản về `admin` và bắt buộc đổi ở lần đăng nhập tới. Lệnh chạy trên chính máy (SSH hoặc màn hình Pi), nên người ngoài không đặt lại được qua mạng. Đặt lại không xóa dữ liệu ca hay cấu hình.
 - **Bản exe Windows**: không có lệnh đặt lại trong exe (không có cửa sổ console để nhập). Trên PC có mã nguồn: `deploy\windows\run_dev.bat password reset`, rồi chép lại thư mục `data\` cạnh exe. Hoặc xóa `data\demo.db` (mất dữ liệu ca).
 
 ## 8. Âm thanh
