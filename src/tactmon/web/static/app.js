@@ -40,6 +40,7 @@
     mute: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>',
     power: '<path d="M18.4 6.6a9 9 0 1 1-12.8 0"/><path d="M12 2v10"/>',
     help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     play: '<path d="M6 4l14 8-14 8z"/>',
     stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
     pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
@@ -150,6 +151,7 @@
         h("button", { class: "ibtn", id: "btn-pin", title: t("top.pin"), "aria-label": t("top.pin"), "aria-pressed": "false", onclick: togglePin }, icon("pin")),
         h("button", { class: "ibtn", id: "btn-sound", onclick: toggleSound }, icon("vol")),
         h("button", { class: "ibtn", title: t("top.help"), "aria-label": t("top.help"), onclick: showHelp }, icon("help")),
+        h("button", { class: "ibtn", title: t("top.about"), "aria-label": t("top.about"), onclick: showAbout }, icon("info")),
         h("button", { class: "ibtn", title: t("top.settings"), "aria-label": t("top.settings"), onclick: openSettings }, icon("gear")),
         h("button", { class: "ibtn danger", id: "btn-endshift", title: t("top.endShift"), onclick: confirmEndShift }, icon("power"), h("span", {}, t("top.endShift")))));
     updateSoundButton();
@@ -209,6 +211,20 @@
     openModal((d, close) => {
       add(d, h("h2", {}, t("dlg.help")),
         h("div", { class: "keys" }, V.keys.flatMap(([k, v]) => [h("span", { class: "kbd" }, k), h("span", {}, v)])),
+        h("div", { class: "row" }, h("button", { class: "btn blue", "data-autofocus": "1", onclick: close }, t("btn.close"))));
+    });
+  }
+  function showAbout() {
+    const c = st.cfg || {};
+    openModal((d, close) => {
+      add(d, h("h2", {}, t("dlg.about")),
+        h("p", { class: "about-name" }, t("app.title")),
+        h("p", { class: "hint" }, t("about.purpose")),
+        h("div", { class: "keys" },
+          h("span", { class: "k" }, t("about.version")), h("span", { class: "v num" }, c.version || "—"),
+          h("span", { class: "k" }, t("about.line")), h("span", { class: "v" }, c.line_name || "—"),
+          h("span", { class: "k" }, t("about.station")), h("span", { class: "v" }, c.station_name || "—")),
+        h("p", { class: "hint" }, t("about.data")),
         h("div", { class: "row" }, h("button", { class: "btn blue", "data-autofocus": "1", onclick: close }, t("btn.close"))));
     });
   }

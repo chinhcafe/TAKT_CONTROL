@@ -386,9 +386,30 @@ def scene_line(pw) -> None:
         demo.down()
 
 
+def scene_about(pw) -> None:
+    """The About dialog from the top bar, at the smallest supported size and at the standard sizes."""
+    tmp = Path(tempfile.mkdtemp(prefix="tactmon_shots_"))
+    proc = start_server(tmp / "about.db", speed=1, start="10:00")
+    browser = pw.chromium.launch(channel="msedge")
+    try:
+        page = browser.new_page(viewport={"width": 1000, "height": 640})
+        page.goto(BASE)
+        page.wait_for_selector("#tb-clock")
+        page.click('button[aria-label="Giới thiệu"]')
+        page.wait_for_selector(".dlg")
+        shot(page, "41_about_dialog", (1000, 640))
+        shot(page, "42_about_dialog", (1366, 768))
+        shot(page, "43_about_dialog", (1920, 1080))
+        page.click(".dlg .btn.blue")
+        page.wait_for_selector(".dlg", state="detached")
+    finally:
+        browser.close()
+        proc.kill()
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    which = sys.argv[1:] or ["main", "alerts", "line"]
+    which = sys.argv[1:] or ["main", "alerts", "line", "about"]
     with sync_playwright() as pw:
         if "main" in which:
             scene_main(pw)
@@ -396,6 +417,8 @@ def main() -> int:
             scene_alerts(pw)
         if "line" in which:
             scene_line(pw)
+        if "about" in which:
+            scene_about(pw)
     return 0
 
 

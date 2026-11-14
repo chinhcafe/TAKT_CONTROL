@@ -121,6 +121,14 @@ window.VI = {
     soundOff: "Âm thanh: đang tắt (bấm để bật)",
     endShift: "Kết thúc ca",
     help: "Phím tắt",
+    about: "Giới thiệu",
+  },
+  about: {
+    purpose: "Đo thời gian chu kỳ (tact) của từng vị trí trên trạm, so với takt mục tiêu của sản phẩm. Khi trạm là hub, máy này còn tổng hợp số liệu cả dây chuyền.",
+    version: "Phiên bản",
+    line: "Dây chuyền",
+    station: "Trạm",
+    data: "Dữ liệu và cấu hình lưu trên máy này. Sao lưu thư mục data/ trước khi cập nhật phần mềm. Dữ liệu chỉ trao đổi trong mạng nội bộ của dây chuyền.",
   },
   noShift: {
     title: "Chưa có ca làm việc",
@@ -217,6 +225,7 @@ window.VI = {
     view: "Xem tổng kết",
   },
   dlg: {
+    about: "Giới thiệu phần mềm",
     startShiftTitle: "Bắt đầu ca làm việc",
     startShiftHint: "Chọn ca. Ca gợi ý theo giờ hiện tại được đánh dấu.",
     suggested: "Gợi ý theo giờ hiện tại",

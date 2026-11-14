@@ -2,7 +2,7 @@
 
 Ngày: 2026-11-13. Thiết bị: **Raspberry Pi 400 Rev 1.1**, Raspberry Pi OS **Bookworm 64-bit**, kernel 6.12 (aarch64), **Python 3.11.2**, 4 GB RAM, màn hình HDMI 1920×1080, desktop Wayland (labwc). Pi này dùng chung với dự án S-DESK: ứng dụng nằm trong thư mục riêng `~/TAKT_CONTROL`, venv riêng, cổng 8100, không đụng tới thứ khác (chỉ `apt` cài thêm khi thiếu gói).
 
-Cách làm: `deploy\windows\deploy_to_pi.bat` (chép mã qua `tar | ssh`, cùng cách S-DESK) rồi `takt.sh setup|test|verify` chạy trên Pi. Mọi lệnh dưới đây chạy lại được: xem mục 5.
+Cách làm: `deploy\windows\deploy_to_pi.bat` (chép mã qua `tar | ssh`, cùng cách S-DESK) rồi `task.sh setup|test|verify` chạy trên Pi. Mọi lệnh dưới đây chạy lại được: xem mục 5.
 
 ## 1. Kết quả
 
@@ -30,9 +30,9 @@ Cách làm: `deploy\windows\deploy_to_pi.bat` (chép mã qua `tar | ssh`, cùng 
 
 ## 3. Bẫy của Pi dùng chung (rút từ S-DESK và gặp lại ở đây)
 
-* **`~/socket.py` trên Pi che mất thư viện chuẩn** khi chạy python từ thư mục home (lỗi lạ khi `import asyncio/evdev`). Mọi lệnh của `takt.sh` đều `cd` vào thư mục dự án và đặt `PYTHONSAFEPATH=1`.
-* Script chép từ Windows có thể mang CRLF → `bad interpreter`. `deploy_to_pi.bat` xóa CR sau khi giải nén, `.gitattributes` ép `*.sh` dùng LF, `takt.sh setup` kiểm lại.
-* `/usr/sbin` không nằm trong PATH qua SSH: `takt.sh` tự thêm.
+* **`~/socket.py` trên Pi che mất thư viện chuẩn** khi chạy python từ thư mục home (lỗi lạ khi `import asyncio/evdev`). Mọi lệnh của `task.sh` đều `cd` vào thư mục dự án và đặt `PYTHONSAFEPATH=1`.
+* Script chép từ Windows có thể mang CRLF → `bad interpreter`. `deploy_to_pi.bat` xóa CR sau khi giải nén, `.gitattributes` ép `*.sh` dùng LF, `task.sh setup` kiểm lại.
+* `/usr/sbin` không nằm trong PATH qua SSH: `task.sh` tự thêm.
 * venv phải `--system-site-packages` để thấy `python3-lgpio`/`python3-evdev` của apt (không dùng được wheel PyPI).
 * Wayland: phải tự đặt `WAYLAND_DISPLAY=wayland-0`, `XDG_RUNTIME_DIR`, và bỏ `DISPLAY` cho client Wayland.
 * `/dev/uinput` chỉ root truy cập được: phần kiểm thử evdev chạy bằng `sudo`.

@@ -84,6 +84,28 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(digest, expected)
 
 
+def check_new_password(new: str, old: str | None = None) -> None:
+    if len(new) < MIN_PASSWORD_LEN or new == DEFAULT_PASSWORD or new == old:
+        raise WeakPassword(f"at least {MIN_PASSWORD_LEN} characters, different from the old and default password")
+
+
+def set_station_password(repo: Repository, old: str, new: str) -> None:
+    """Offline change (admin tool, run on the machine): the current password is always required."""
+    if not verify_password(old, repo.get_meta(_KEY_HASH) or ""):
+        raise InvalidPassword(0)
+    check_new_password(new, old)
+    with repo.transaction():
+        repo.set_meta(_KEY_HASH, hash_password(new))
+        repo.set_meta(_KEY_MUST_CHANGE, "0")
+
+
+def reset_station_password(repo: Repository) -> None:
+    """Forgotten password: back to the default, which must be changed at the next login."""
+    with repo.transaction():
+        repo.set_meta(_KEY_HASH, hash_password(DEFAULT_PASSWORD))
+        repo.set_meta(_KEY_MUST_CHANGE, "1")
+
+
 class AdminAuth:
     def __init__(self, repo: Repository, clock: Clock, settings: Settings) -> None:
         self._repo = repo
@@ -146,8 +168,7 @@ class AdminAuth:
             self.check(token, allow_change_only=True)
             if not verify_password(old, self._repo.get_meta(_KEY_HASH) or ""):
                 raise InvalidPassword(self._s.admin_max_attempts)
-            if len(new) < MIN_PASSWORD_LEN or new == DEFAULT_PASSWORD or new == old:
-                raise WeakPassword(f"at least {MIN_PASSWORD_LEN} characters, different from the old and default password")
+            check_new_password(new, old)
             with self._repo.transaction():
                 self._repo.set_meta(_KEY_HASH, hash_password(new))
                 self._repo.set_meta(_KEY_MUST_CHANGE, "0")

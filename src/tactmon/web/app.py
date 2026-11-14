@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .. import __version__
 from ..config import ConfigError, Settings
 from ..core.breaks import BreakWindow, parse_hhmm
 from ..core.models import (
@@ -340,6 +341,7 @@ def create_app(
         cfg["pin_supported"] = window.supported
         cfg["pinned"] = window.desired
         cfg["admin_must_change"] = auth.must_change
+        cfg["version"] = __version__
         return cfg
 
     @app.get("/api/v1/line/status")

@@ -4,6 +4,7 @@ rem  Run the tact monitor from source on this PC: demo configuration, simulated 
 rem    run_dev.bat          start it (creates .venv on the first run)
 rem    run_dev.bat web      start it without a window: open http://127.0.0.1:8000 in a browser
 rem    run_dev.bat test     pytest
+rem    run_dev.bat password set|reset [--hub]   change or reset the admin password (see docs\DEPLOY_PI.md section 7)
 rem ======================================================================================================
 setlocal EnableExtensions
 set "HERE=%~dp0"
@@ -19,6 +20,11 @@ set "VPY=%ROOT%\.venv\Scripts\python.exe"
 "%VPY%" -m pip install -q --upgrade pip || exit /b 1
 "%VPY%" -m pip install -q -e ".[web,dev,desktop]" || exit /b 1
 
+if /i "%~1"=="password" (
+  rem  run_dev.bat password set | reset [--hub]
+  "%VPY%" -m tactmon.admin_tool %2 --config config/demo.yaml %3
+  exit /b %errorlevel%
+)
 if /i "%~1"=="test" (
   "%VPY%" -m pytest -q
   exit /b %errorlevel%

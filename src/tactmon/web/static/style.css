@@ -230,6 +230,8 @@ textarea { height: 90px; padding: 10px 12px; resize: vertical; }
 input[type=range] { width: 100%; }
 .kbd { background: #f1f5f9; border: 1px solid #cbd5e1; border-bottom-width: 3px; border-radius: 8px; padding: 2px 9px; font-weight: 800; font-size: 16px; white-space: nowrap; }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; align-items: center; font-size: 18px; }
+.keys .k { color: var(--ink2); }
+.about-name { margin: 0; font-size: 26px; font-weight: 700; }
 
 /* ----------------------------------------------------------------- settings */
 .stack { display: flex; flex-direction: column; gap: 14px; }
