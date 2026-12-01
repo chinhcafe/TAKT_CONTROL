@@ -6,6 +6,12 @@ rem  Same approach as S-DESK (deploy_to_pi.bat): tar over ssh, no rsync/git on t
 rem  this one lives in ~/TAKT_CONTROL and uses port 8100, S-DESK lives in ~/S_DESK.
 rem
 rem    deploy_to_pi.bat                 copy the code to the Pi                              (same as: push)
+rem    deploy_to_pi.bat deploy [ADDR] [window|max|kiosk] [force]
+rem                                     FIELD DEPLOY in one command: SSH key if needed, copy, install, field config, start at boot,
+rem                                     open the station screen, check.     (double-click version: deploy_field.bat)
+rem                                     Refused while a shift is open on the Pi (nothing is copied), unless "force".
+rem    deploy_to_pi.bat check           is the Pi ready for the floor? (no copy)
+rem    deploy_to_pi.bat reboot          reboot the Pi, wait for it, then check that everything came up by itself
 rem    deploy_to_pi.bat host ADDR       set the Pi address (ADDR or user@ADDR); without ADDR it shows the current one
 rem    deploy_to_pi.bat config          change address, user, SSH port, folder (asks, Enter keeps the value)
 rem    deploy_to_pi.bat show            show the target in use
@@ -76,6 +82,9 @@ set "DEST=%PI_USER%@%PI_HOST%"
 set "CMD=%~1"
 if not defined CMD set "CMD=push"
 if /i "%CMD%"=="push"   goto do_push
+if /i "%CMD%"=="deploy" goto do_deploy
+if /i "%CMD%"=="check"  goto do_check
+if /i "%CMD%"=="reboot" goto do_reboot
 if /i "%CMD%"=="host"   goto do_host
 if /i "%CMD%"=="config" goto do_config
 if /i "%CMD%"=="show"   goto do_show
@@ -105,6 +114,63 @@ for /f "usebackq delims=" %%L in (`findstr /b /c:"rem  " "%~f0"`) do (
   echo !LINE:~4!
 )
 exit /b 0
+
+rem ------------------------------------------------------------------------------------------------------
+:do_deploy
+set "MODE="
+set "FORCE="
+set "NEWADDR="
+for %%A in (%2 %3 %4) do (
+  if /i "%%A"=="force" (set "FORCE=force") else if /i "%%A"=="window" (set "MODE=window") else if /i "%%A"=="max" (set "MODE=max") else if /i "%%A"=="kiosk" (set "MODE=kiosk") else set "NEWADDR=%%A"
+)
+if defined NEWADDR (
+  call :apply_address "%NEWADDR%"
+  call :save_target
+)
+set "DEST=%PI_USER%@%PI_HOST%"
+echo === Field deploy to %DEST%:~/%PI_DIR%
+ssh %SSH_OPTS% -o BatchMode=yes -o ConnectTimeout=10 %DEST% true >nul 2>nul
+if errorlevel 1 (
+  echo No SSH key on this Pi yet ^(or the Pi is not reachable^). Installing the key:
+  call :install_key
+  if errorlevel 1 exit /b 1
+)
+rem checked BEFORE copying: the running station serves its web files straight from the copied folder
+if not defined FORCE (
+  ssh %SSH_OPTS% %DEST% "curl -fs -m 3 http://127.0.0.1:8100/api/v1/state | grep -q shift_id"
+  if not errorlevel 1 (
+    echo A shift is OPEN on this Pi. Nothing was copied. End the shift first, or add the word: force
+    exit /b 1
+  )
+)
+call :push_files
+if errorlevel 1 exit /b 1
+call :takt_remote deploy %MODE% %FORCE%
+exit /b %errorlevel%
+
+:do_check
+call :takt_remote check
+exit /b %errorlevel%
+
+:do_reboot
+echo Rebooting %DEST% ...
+ssh -t %SSH_OPTS% %DEST% "sudo systemctl reboot"
+ping -n 21 127.0.0.1 >nul
+set /a TRIES=0
+:wait_ssh
+ssh %SSH_OPTS% -o BatchMode=yes -o ConnectTimeout=5 %DEST% true >nul 2>nul
+if not errorlevel 1 goto back_up
+set /a TRIES+=1
+if %TRIES% GEQ 30 (
+  echo The Pi did not come back. Check power and network, then run:  deploy_to_pi.bat check
+  exit /b 1
+)
+ping -n 6 127.0.0.1 >nul
+goto wait_ssh
+:back_up
+echo The Pi is back. Waiting for the station to start by itself...
+call :takt_remote check --wait 120
+exit /b %errorlevel%
 
 rem ------------------------------------------------------------------------------------------------------
 :save_target
@@ -200,6 +266,10 @@ call :push_files
 exit /b %errorlevel%
 
 :do_key
+call :install_key
+exit /b %errorlevel%
+
+:install_key
 if not exist "%USERPROFILE%\.ssh\id_ed25519.pub" (
   echo Making an SSH key ^(no passphrase^)...
   if not exist "%USERPROFILE%\.ssh" mkdir "%USERPROFILE%\.ssh"

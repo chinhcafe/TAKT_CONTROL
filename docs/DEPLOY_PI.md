@@ -2,6 +2,38 @@
 
 Mục tiêu: Raspberry Pi OS **Bookworm 64-bit**; backend tự chạy khi bật nguồn (systemd), cửa sổ giao diện tự mở khi đăng nhập màn hình.
 
+## Triển khai hiện trường (cách khuyên dùng)
+
+Chuẩn bị Pi: Raspberry Pi OS Bookworm có desktop, **tự đăng nhập desktop** bật, SSH bật, có Internet ở lần cài đầu (apt, pip).
+
+Trên PC: nhấp đúp `deploy\windows\deploy_field.bat`, nhập địa chỉ Pi (lần đầu nhập mật khẩu Pi một lần để cài khóa SSH), rồi trả lời `y` khi được hỏi khởi động lại để kiểm chứng. Hoặc gõ lệnh:
+
+```bat
+deploy\windows\deploy_to_pi.bat deploy pi@<địa-chỉ-Pi>        :: thêm max hoặc kiosk để đổi kiểu cửa sổ
+deploy\windows\deploy_to_pi.bat reboot                        :: khởi động lại, chờ, rồi kiểm tra mọi thứ tự chạy
+deploy\windows\deploy_to_pi.bat check                         :: kiểm tra bất cứ lúc nào
+```
+
+Không có PC: trên Pi chạy `bash deploy/pi/takt.sh deploy` (menu: `d`).
+
+`deploy` chạy lại được nhiều lần (cũng là cách cập nhật mã). Nó làm các việc sau:
+
+| Phần | Kết quả |
+|---|---|
+| Môi trường | gói apt còn thiếu, `.venv`, cài ứng dụng (cập nhật khi không có mạng vẫn được nếu thư viện đã có) |
+| Cấu hình | tạo `config/config.yaml` từ `deploy/pi/config.field.yaml` **chỉ khi chưa có**: GPIO 26 và 19, 2 vị trí, `station_id` lấy từ số seri máy, dữ liệu `data/tactmon.db` |
+| Chương trình đếm | dịch vụ `takt-control` (systemd của user, có linger): chạy ngay khi bật Pi, không cần đăng nhập, chết thì chạy lại |
+| Màn hình | tự mở cửa sổ khi vào desktop (`window` 820x560, `max`, `kiosk`); biểu tượng TACK_CONTROL để mở lại. Sau khi bật máy, cửa sổ cần thêm vài chục giây để hiện |
+| Kiểm tra | in bảng OK/LỖI; `SẴN SÀNG` khi không còn lỗi |
+
+Đang có ca thì `deploy` từ chối (qua PC: không chép gì), vì khởi động lại dịch vụ sẽ ngừng đếm cho tới khi bấm "Tiếp tục ca". Thêm `force` nếu vẫn muốn. Các lệnh chép mã khác (`push`, `test`, `verify`) **không** có chốt này: không dùng trên trạm đang sản xuất.
+
+Việc làm một lần trên màn hình trạm sau khi cài: đổi mật khẩu admin (mặc định `admin`), đặt tên chuyền và trạm, thêm sản phẩm + tact, ca làm, công nhân, rồi thử công tắc ở Cài đặt → Tín hiệu → Kiểm tra phần cứng.
+
+Khi dịch vụ hiện trường đang chạy, `verify gpio|ui|all` và các lệnh demo (`--dev`) bị từ chối. Chạy `takt.sh stop` trước (khi không có ca), xong thì `takt.sh start`.
+
+Các mục 1 đến 3 bên dưới (`install_pi.sh`, `/opt/tactmon`) là cách cài cũ cho máy chuyên dụng; **chưa được thử trên Pi thật**. Không dùng chung với `deploy`. Với cách khuyên dùng, đường dẫn là `~/TAKT_CONTROL` và cổng 8100.
+
 ## 0. Chuẩn bị phần cứng (đọc trước khi nối dây)
 
 > **GPIO của Pi chỉ chịu 3,3 V.** Tín hiệu hoàn thành của nhà máy thường là 12 V hoặc 24 V: bắt buộc đi qua **optocoupler** (ví dụ PC817 + điện trở hạn dòng) hoặc **relay** để ra tiếp điểm khô. Nối trực tiếp 12/24 V vào chân GPIO sẽ làm hỏng Pi.

@@ -7,7 +7,9 @@
 #   bash deploy/pi/takt.sh <lệnh>      chạy một việc (xem danh sách trong help)
 #
 # Dữ liệu chạy: history/ (nhật ký, ảnh chụp, báo cáo), data/ (cơ sở dữ liệu), config/ (cấu hình).
-# Cổng: TAKT_PORT (mặc định 8100). Cấu hình trạm: config/demo.yaml.
+# Cổng: TAKT_PORT (mặc định 8100).
+# Cấu hình trạm: config/config.yaml (HIỆN TRƯỜNG, do "deploy" tạo); chưa có thì dùng config/demo.yaml.
+# Triển khai hiện trường một lệnh:  bash deploy/pi/takt.sh deploy
 set -u
 SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
 cd "$(dirname "$SELF")/../.." || exit 1
@@ -19,15 +21,20 @@ export PYTHONSAFEPATH=1
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 
-CONF=config/demo.yaml
-DB=data/demo.db
+FIELD_CONF=config/config.yaml
+FIELD_TEMPLATE=deploy/pi/config.field.yaml
+use_demo()  { CONF=config/demo.yaml; DB=data/demo.db; }
+use_field() { CONF="$FIELD_CONF"; DB="$(sed -n 's/^db_path:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$FIELD_CONF")"; DB="${DB:-data/tactmon.db}"; }
+if [ -f "$FIELD_CONF" ]; then use_field; else use_demo; fi
 RUN="$HERE/history"
 LOG="$RUN/takt.log"
 PID_FILE="$RUN/takt.pid"
 CHROME_LOG="$RUN/chromium.log"
+CHROME_PROFILE="$HOME/.cache/takt-chromium"
+MENU_ENTRY="$HOME/.local/share/applications/takt-control.desktop"
 UNIT="$HOME/.config/systemd/user/takt-control.service"
 AUTOSTART="$HOME/.config/autostart/takt-control.desktop"
-PROC='python[0-9.]* -m tactmon'
+PROC='python[0-9.]* -m tactmon( |$)'
 
 say()  { printf '%s\n' "$*"; }
 head1(){ printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -39,6 +46,15 @@ pause(){ read -r -p "  (Enter để về menu) " _ || true; }
 not_root()  { [ "$(id -u)" != 0 ] || die "Đừng chạy bằng root/sudo: script tự gọi sudo khi cần."; }
 need_venv() { [ -x "$VENV_PY" ] || die "Chưa có môi trường Python. Chạy trước:  bash deploy/pi/takt.sh install"; }
 sysd()      { systemctl --user "$@"; }
+svc_active() { sysd is-active --quiet takt-control 2>/dev/null; }
+svc_enabled(){ sysd is-enabled --quiet takt-control 2>/dev/null; }
+api_up()    { curl -fs -m 3 "http://127.0.0.1:$PORT/api/v1/config" >/dev/null 2>&1; }
+window_open(){ pgrep -u "$(id -u)" -f -- "user-data-dir=$CHROME_PROFILE" >/dev/null 2>&1; }
+wait_api()  { local i; for i in $(seq 1 "${1:-60}"); do api_up && return 0; sleep 1; done; return 1; }
+is_demo_args() { case " $* " in *" --dev "*|*" --random-sim "*) return 0 ;; *) return 1 ;; esac; }
+# an open (or waiting-for-recovery) shift is the only thing in /state that carries a shift_id
+shift_open() { curl -fs -m 3 "http://127.0.0.1:$PORT/api/v1/state" 2>/dev/null | grep -q shift_id; }
+no_field_service() { ! svc_active || die "Dịch vụ hiện trường đang chạy, việc này sẽ đụng nó ($1). Dừng trước khi không có ca:  bash deploy/pi/takt.sh stop   (chạy lại: takt.sh start)"; }
 is_running(){ pgrep -u "$(id -u)" -f "$PROC" >/dev/null 2>&1; }
 server_pid(){ pgrep -u "$(id -u)" -f "$PROC" | head -1; }
 port_busy() { ss -ltn 2>/dev/null | awk -v p=":$PORT" '$4 ~ (p "$") {found=1} END {exit !found}'; }
@@ -70,8 +86,10 @@ cmd_install() {
   fi
   [ -d .venv ] || python3 -m venv --system-site-packages .venv || die "Không tạo được .venv."
   PY="$VENV_PY"
-  "$PY" -m pip install --quiet --upgrade pip || die "pip không chạy được."
-  "$PY" -m pip install --quiet -e ".[web,dev]" || die "pip install lỗi (xem thông báo phía trên)."
+  if ! { "$PY" -m pip install --quiet --upgrade pip && "$PY" -m pip install --quiet -e ".[web,dev]"; }; then
+    "$PY" -c 'import tactmon, fastapi, uvicorn, websockets, yaml' 2>/dev/null || die "pip install lỗi (xem thông báo phía trên). Lần cài đầu cần Internet."
+    warn "pip lỗi (không có Internet?). Thư viện đã cài từ trước vẫn dùng được, đi tiếp."
+  fi
   mkrun
   head1 "Xong"
   say "Python: $("$PY" --version 2>&1)"
@@ -138,12 +156,16 @@ screen_env() {
   fi
 }
 
-open_window() { # $1 = WxH
+open_window() { # $1 = WxH | max | kiosk
   screen_env
   mkrun
-  local size="${1:-820x560}" w h
+  local size="${1:-820x560}" w h extra=()
+  case "$size" in
+    max)   extra=(--start-maximized); size=820x560 ;;
+    kiosk) extra=(--kiosk); size=1920x1080 ;;
+  esac
   w="${size%x*}"; h="${size#*x}"
-  local flags=(--user-data-dir=/tmp/takt-chromium --no-first-run --no-default-browser-check --noerrdialogs
+  local flags=("${extra[@]}" "--user-data-dir=$CHROME_PROFILE" --password-store=basic --no-first-run --no-default-browser-check --noerrdialogs
                --disable-session-crashed-bubble --disable-features=Translate,TranslateUI
                --autoplay-policy=no-user-gesture-required --disable-gpu
                "--window-size=$w,$h" "--app=http://127.0.0.1:$PORT")
@@ -155,7 +177,7 @@ open_window() { # $1 = WxH
 start_backend() { # extra args go to tactmon
   need_venv
   [ -f "$CONF" ] || die "Thiếu $CONF."
-  if sysd is-active --quiet takt-control 2>/dev/null; then
+  if svc_active; then
     die "Dịch vụ takt-control đang chạy. Dừng trước:  bash deploy/pi/takt.sh stop"
   fi
   if is_running; then
@@ -185,6 +207,7 @@ start_backend() { # extra args go to tactmon
 }
 
 cmd_run() { # a station, with its window on the Pi screen (asks, unless --window / --no-window)
+  is_demo_args "$@" && use_demo
   local window=ask
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -218,8 +241,13 @@ cmd_run() { # a station, with its window on the Pi screen (asks, unless --window
 
 cmd_start() { # background; a leading -- is accepted (deploy_to_pi.bat passes it)
   [ "${1:-}" = "--" ] && shift
-  if sysd is-enabled --quiet takt-control 2>/dev/null; then
-    sysd start takt-control && say "Đã khởi động dịch vụ takt-control."
+  if is_demo_args "$@"; then
+    use_demo
+  elif svc_enabled; then
+    [ $# -eq 0 ] || warn "Dịch vụ dùng cấu hình của nó, bỏ qua tham số: $*"
+    sysd start takt-control || die "Không khởi động được dịch vụ. Xem: takt.sh logs"
+    wait_api 40 || die "Dịch vụ đã khởi động nhưng không trả lời. Xem: takt.sh logs"
+    say "Đã khởi động dịch vụ takt-control: http://127.0.0.1:$PORT"
     return
   fi
   start_backend "$@"
@@ -238,44 +266,67 @@ cmd_stop() {
     say "TACK_CONTROL không chạy."
   fi
   rm -f "$PID_FILE"
-  pkill -u "$(id -u)" -f "user-data-dir=/tmp/takt-chromium" 2>/dev/null || true
+  pkill -u "$(id -u)" -f -- "user-data-dir=$CHROME_PROFILE" 2>/dev/null || true
 }
 
-cmd_restart() { cmd_stop; sleep 1; cmd_start "$@"; }
+cmd_restart() { is_demo_args "$@" && no_field_service "chạy demo"; cmd_stop; sleep 1; cmd_start "$@"; }
 
 cmd_window() { # open the UI on the Pi's screen for a backend that is already running
   open_window "${1:-820x560}"
 }
 
 cmd_unwindow() {
-  if pkill -u "$(id -u)" -f "user-data-dir=/tmp/takt-chromium"; then say "Đã đóng cửa sổ."; else say "Không có cửa sổ nào đang mở."; fi
+  if pkill -u "$(id -u)" -f -- "user-data-dir=$CHROME_PROFILE"; then say "Đã đóng cửa sổ."; else say "Không có cửa sổ nào đang mở."; fi
 }
 
-cmd_logs() {
-  if sysd is-active --quiet takt-control 2>/dev/null; then exec journalctl --user -u takt-control -n 80 -f; fi
+cmd_ui() { # the station screen: waits for the backend, opens once. Used by autostart and the menu shortcut.
+  local mode="${1:-window}" size
+  case "$mode" in window) size=820x560 ;; max|kiosk) size="$mode" ;; *) die "ui window|max|kiosk" ;; esac
+  if window_open; then say "Cửa sổ đã mở."; return 0; fi
+  have chromium || die "Chưa có Chromium: sudo apt install chromium"
+  if ! api_up; then
+    svc_enabled && sysd start takt-control 2>/dev/null
+    wait_api 120 || die "Backend không trả lời sau 120 giây. Xem: takt.sh logs"
+  fi
+  open_window "$size"
+}
+
+cmd_logs() { # "logs -n" prints the last lines and returns
+  local follow=(-f); [ "${1:-}" = "-n" ] && follow=()
+  if svc_active || { svc_enabled && ! is_running; }; then exec journalctl --user -u takt-control -n 80 "${follow[@]}"; fi
   mkrun; touch "$LOG"
-  exec tail -n 80 -f "$LOG"
+  exec tail -n 80 "${follow[@]}" "$LOG"
 }
 
 # ── tự chạy ────────────────────────────────────────────────────────────────────────────────────────────────────────
-cmd_autostart() {
-  case "${1:-status}" in
-    on)
-      mkdir -p "$(dirname "$AUTOSTART")"
-      cat >"$AUTOSTART" <<EOF
+desktop_entry() { # $1 = target file, $2 = window mode, $3 = extra line
+  mkdir -p "$(dirname "$1")"
+  cat >"$1" <<EOF
 [Desktop Entry]
 Type=Application
 Name=TACK_CONTROL
-Comment=Tact-time monitor, tự mở khi vào desktop
-Exec=bash -c 'sleep 5; cd "$HERE" && bash deploy/pi/takt.sh run --window'
+Comment=Giám sát tact time
+Exec=bash "$HERE/deploy/pi/takt.sh" ui $2
+Icon=utilities-system-monitor
 Terminal=false
-X-GNOME-Autostart-enabled=true
+Categories=Utility;
+$3
 EOF
-      say "Đã bật tự mở khi vào desktop: $AUTOSTART"
-      say "Pi cần vào thẳng desktop không hỏi mật khẩu: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin" ;;
-    off) rm -f "$AUTOSTART"; say "Đã tắt tự mở khi vào desktop." ;;
-    status) if [ -f "$AUTOSTART" ]; then say "tự mở khi vào desktop: BẬT"; else say "tự mở khi vào desktop: tắt"; fi ;;
-    *) die "autostart on|off|status" ;;
+}
+
+cmd_autostart() {
+  case "${1:-status}" in
+    on)
+      local mode="${2:-window}"
+      case "$mode" in window|max|kiosk) ;; *) die "autostart on [window|max|kiosk]" ;; esac
+      desktop_entry "$AUTOSTART" "$mode" "X-GNOME-Autostart-enabled=true"
+      desktop_entry "$MENU_ENTRY" "$mode" ""
+      [ -d "$HOME/Desktop" ] && { desktop_entry "$HOME/Desktop/takt-control.desktop" "$mode" ""; chmod +x "$HOME/Desktop/takt-control.desktop"; }
+      say "Đã bật tự mở cửa sổ ($mode) khi vào desktop, và tạo biểu tượng TACK_CONTROL để mở lại."
+      say "Pi cần vào thẳng desktop: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin" ;;
+    off) rm -f "$AUTOSTART" "$MENU_ENTRY" "$HOME/Desktop/takt-control.desktop"; say "Đã tắt tự mở khi vào desktop." ;;
+    status) if [ -f "$AUTOSTART" ]; then say "tự mở khi vào desktop: BẬT ($(sed -n 's/^Exec=.* ui //p' "$AUTOSTART"))"; else say "tự mở khi vào desktop: tắt"; fi ;;
+    *) die "autostart on [window|max|kiosk]|off|status" ;;
   esac
 }
 
@@ -287,8 +338,8 @@ cmd_service() {
       cat >"$UNIT" <<EOF
 [Unit]
 Description=TACK_CONTROL Tact-time Monitor
-After=network-online.target
-Wants=network-online.target
+# keep restarting for ever: nobody is there to run "systemctl reset-failed" at a station
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -302,7 +353,8 @@ RestartSec=5
 WantedBy=default.target
 EOF
       sysd daemon-reload && sysd enable takt-control || die "systemctl --user không chạy được (thử đăng nhập lại desktop)."
-      loginctl enable-linger "$USER" 2>/dev/null || true
+      # linger = the user's services start at boot, before (and without) a desktop login
+      loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER" || warn "Không bật được linger: dịch vụ chỉ chạy sau khi đăng nhập."
       say "Đã bật dịch vụ takt-control. Khởi động ngay: bash deploy/pi/takt.sh start" ;;
     off)
       sysd disable --now takt-control 2>/dev/null
@@ -317,6 +369,98 @@ EOF
   esac
 }
 
+# ── triển khai hiện trường ─────────────────────────────────────────────────────────────────────────────────────────
+make_field_config() {
+  if [ -f "$FIELD_CONF" ]; then say "Giữ nguyên cấu hình đang có: $FIELD_CONF"; return 0; fi
+  [ -f "$FIELD_TEMPLATE" ] || die "Thiếu $FIELD_TEMPLATE."
+  local serial id
+  serial="$(tr -d '\0' </proc/device-tree/serial-number 2>/dev/null || true)"
+  [ -n "$serial" ] || serial="$(cat /etc/machine-id 2>/dev/null || date +%s)"
+  id="tram-${serial: -6}"
+  sed "s/__STATION_ID__/$id/" "$FIELD_TEMPLATE" >"$FIELD_CONF" || die "Không ghi được $FIELD_CONF."
+  say "Đã tạo $FIELD_CONF (station_id: $id, GPIO 26 và 19)."
+}
+
+cmd_deploy() { # everything a station needs, safe to run again: install, field config, service, autostart, screen, check
+  not_root
+  local mode="" force=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --window) mode="${2:-}"; shift ;;
+      window|max|kiosk) mode="$1" ;;
+      force|--force) force=1 ;;
+      "") ;;
+      *) die "deploy [window|max|kiosk] [force]" ;;
+    esac
+    shift
+  done
+  # without an explicit choice, keep the one already installed
+  [ -n "$mode" ] || mode="$(sed -n 's/^Exec=.* ui //p' "$AUTOSTART" 2>/dev/null)"
+  mode="${mode:-window}"
+  case "$mode" in window|max|kiosk) ;; *) die "kiểu cửa sổ: window, max hoặc kiosk" ;; esac
+
+  if [ -z "$force" ] && shift_open; then
+    die "Đang có ca làm việc. Triển khai sẽ khởi động lại dịch vụ và ngừng đếm cho tới khi bấm 'Tiếp tục ca'. Kết thúc ca rồi chạy lại (hoặc thêm force)."
+  fi
+  cmd_install
+  head1 "Cấu hình hiện trường"
+  make_field_config
+  use_field
+  head1 "Dịch vụ tự chạy khi bật Pi"
+  cmd_stop >/dev/null
+  cmd_service on
+  if port_busy; then die "Cổng $PORT đang bị tiến trình khác dùng ($(port_owner)). Dừng nó hoặc đặt TAKT_PORT."; fi
+  sysd restart takt-control || die "Không khởi động được dịch vụ. Xem: takt.sh logs -n"
+  wait_api 40 || { sysd status takt-control --no-pager | tail -n 15; die "Dịch vụ không trả lời."; }
+  say "Dịch vụ đã chạy."
+  head1 "Màn hình"
+  cmd_autostart on "$mode"
+  screen_env
+  if [ -S "$XDG_RUNTIME_DIR/wayland-0" ] || [ -S /tmp/.X11-unix/X0 ]; then
+    setsid nohup bash "$HERE/deploy/pi/takt.sh" ui "$mode" >>"$CHROME_LOG" 2>&1 </dev/null &
+    local i; for i in $(seq 1 20); do window_open && break; sleep 1; done
+  else
+    warn "Chưa thấy desktop đang chạy: cửa sổ sẽ mở ở lần vào desktop tới."
+  fi
+  cmd_check
+}
+
+cmd_check() { # is this Pi ready for the floor? exit 1 when something would stop it from working after a power cycle
+  local wait_s=0 bad=0
+  [ "${1:-}" = "--wait" ] && wait_s="${2:-90}"
+  ok()  { printf '  \033[32mOK \033[0m %s\n' "$*"; }
+  bad() { printf '  \033[31mLỖI\033[0m %s\n' "$*"; bad=$((bad + 1)); }
+  note(){ printf '  \033[33m?? \033[0m %s\n' "$*"; }
+  if [ "$wait_s" -gt 0 ]; then # after a reboot the service and the desktop need a moment
+    local i; for i in $(seq 1 "$wait_s"); do api_up && window_open && break; sleep 1; done
+  fi
+  head1 "Kiểm tra hiện trường"
+  if [ -f "$FIELD_CONF" ]; then ok "cấu hình hiện trường $FIELD_CONF, dữ liệu $DB"; else bad "chưa có $FIELD_CONF (takt.sh deploy)"; fi
+  if svc_enabled; then ok "dịch vụ tự chạy khi bật Pi: bật"; else bad "dịch vụ chưa bật (takt.sh service on)"; fi
+  if svc_active; then ok "dịch vụ đang chạy (số lần tự chạy lại: $(sysd show takt-control -p NRestarts --value))"; else bad "dịch vụ không chạy (takt.sh logs -n)"; fi
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then ok "linger: dịch vụ chạy không cần đăng nhập"; else bad "linger tắt (sudo loginctl enable-linger $(id -un))"; fi
+  if grep -qs '^autologin-user=' /etc/lightdm/lightdm.conf; then ok "tự đăng nhập desktop: bật"; else bad "chưa tự đăng nhập desktop (sudo raspi-config nonint do_boot_behaviour B4)"; fi
+  if [ -f "$AUTOSTART" ]; then ok "$(cmd_autostart status)"; else bad "chưa tự mở cửa sổ (takt.sh autostart on)"; fi
+  if api_up; then
+    ok "backend trả lời tại http://127.0.0.1:$PORT"
+    local sig
+    sig="$(journalctl --user "_SYSTEMD_INVOCATION_ID=$(sysd show takt-control -p InvocationID --value)" --no-pager 2>/dev/null | grep -c 'signals.host: .*signal source .* did not start')"
+    if [ "${sig:-0}" = 0 ]; then ok "nguồn tín hiệu khởi động không lỗi (thử công tắc: Cài đặt > Tín hiệu > Kiểm tra phần cứng)"
+    else bad "nguồn tín hiệu không khởi động được trong lần chạy này ($sig lần): takt.sh logs -n, hoặc xem Cài đặt > Tín hiệu"; fi
+  else
+    bad "backend không trả lời cổng $PORT"
+  fi
+  if window_open; then ok "cửa sổ đang mở trên màn hình"; else bad "cửa sổ chưa mở (takt.sh ui; xem history/chromium.log)"; fi
+  if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "giờ máy đã đồng bộ NTP: $(date '+%F %T %Z')"
+  else note "giờ máy CHƯA đồng bộ NTP ($(date '+%F %T')). Pi không có pin đồng hồ: không có mạng thì kiểm tra giờ trước ca."; fi
+  local thr; thr="$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)"
+  case "$thr" in ""|0x0) [ -n "$thr" ] && ok "nguồn điện và nhiệt độ bình thường" ;; *) note "Pi từng sụt áp hoặc quá nhiệt (throttled=$thr): kiểm tra bộ nguồn" ;; esac
+  local free_mb; free_mb="$(df -Pm "$HERE" | awk 'NR==2{print $4}')"
+  if [ "${free_mb:-0}" -ge 500 ]; then ok "đĩa còn $free_mb MB"; else bad "đĩa gần đầy: còn $free_mb MB"; fi
+  say ""
+  if [ "$bad" = 0 ]; then say "SẴN SÀNG."; else say "CHƯA SẴN SÀNG: $bad mục lỗi."; return 1; fi
+}
+
 # ── kiểm thử và kiểm chứng ─────────────────────────────────────────────────────────────────────────────────────────
 cmd_test() {
   need_venv
@@ -326,6 +470,8 @@ cmd_test() {
 
 verify_ui() { # drive the real UI on the Pi's screen, take screenshots into $1
   local out="$1"
+  no_field_service "verify ui"
+  use_demo
   is_running && cmd_stop >/dev/null
   start_backend --sim-speed 30 --sim-start 11:44 --random-sim --seed 7 --dev || return 1
   curl -fs -X POST "http://127.0.0.1:$PORT/api/v1/shift/start" -H 'Content-Type: application/json' \
@@ -341,6 +487,7 @@ cmd_verify() {
   local part="${1:-all}" stamp out rc=0
   stamp="$(date +%Y%m%d_%H%M%S)"; out="$RUN/pi_verify/$stamp"; mkdir -p "$out"
   head1 "Kiểm chứng: $part  (báo cáo: history/pi_verify/$stamp)"
+  case "$part" in gpio|ui|all) no_field_service "verify $part dùng chân GPIO 26 / cửa sổ của trạm" ;; esac
   case "$part" in
     ui)    verify_ui "$out" || rc=$? ;;
     evdev) sudo -E env "PATH=$PATH" PYTHONSAFEPATH=1 "$VENV_PY" tools/pi_verify.py evdev --report "$out" || rc=$? ;;
@@ -455,6 +602,7 @@ cmd_pack() {
 
 cmd_uninstall() {
   not_root
+  cmd_unwindow >/dev/null
   cmd_service off
   cmd_autostart off
   say "Đã gỡ tự chạy và dịch vụ. Mã, .venv, cấu hình và dữ liệu vẫn còn ở $HERE."
@@ -466,7 +614,16 @@ TACK_CONTROL trên Raspberry Pi: hướng dẫn (mọi việc đều ở một f
 
 Nguyên tắc: sau khi triển khai, mọi việc trên Pi đều làm được từ một file này. Chạy không tham số để vào menu.
 
-LẦN ĐẦU, LÀM THEO THỨ TỰ
+TRIỂN KHAI HIỆN TRƯỜNG (một lệnh, chạy lại bao nhiêu lần cũng được)
+  deploy [window|max|kiosk] [force]
+                       cài môi trường, tạo config/config.yaml (chỉ khi chưa có), bật dịch vụ và tự mở cửa sổ,
+                       mở cửa sổ ngay rồi kiểm tra. window = cửa sổ gọn 820x560; max = phóng to; kiosk = toàn màn hình
+                       Đang có ca thì deploy từ chối (force: vẫn làm, sau đó phải bấm "Tiếp tục ca").
+  check [--wait giây]  Pi đã sẵn sàng chưa (kể cả sau khi bật lại máy); mã thoát 1 nếu còn lỗi
+  ui [kiểu]            mở lại màn hình trạm (giống biểu tượng TACK_CONTROL trên desktop)
+  Sau đó trên màn hình: đổi mật khẩu admin, thêm sản phẩm, ca làm, công nhân, thử công tắc (Cài đặt > Tín hiệu).
+
+CÀI THỦ CÔNG TỪNG BƯỚC
   1. install           cài gói apt còn thiếu (python3-venv, lgpio, evdev, gpiozero, grim) và tạo .venv
   2. password set      đổi mật khẩu quản trị từ admin (bắt buộc trước khi đưa vào dùng)
   3. git-key           tạo khóa SSH cho GitHub, in khóa để dán vào GitHub, kiểm tra kết nối (một lần)
@@ -494,17 +651,18 @@ MẬT KHẨU VÀ KHÓA GIT
   Đặt lại cần quyền truy cập máy (SSH hoặc màn hình Pi). Phiên đăng nhập đang mở hết hạn sau 2 phút không thao tác.
   git-key              khóa SSH lần đầu để Pi lấy mã từ GitHub; hỏi tên và email commit nếu chưa có.
 
-TỰ CHẠY KHI BẬT PI
-  autostart on|off     mở cửa sổ khi Pi vào desktop (khuyên dùng trên Raspberry Pi OS)
-  service on|off       dịch vụ systemd, tự chạy lại nếu chương trình chết (chọn một trong hai)
+TỰ CHẠY KHI BẬT PI (deploy bật cả hai)
+  service on|off       dịch vụ systemd: chương trình đếm chạy ngay khi bật Pi, tự chạy lại nếu chết
+  autostart on|off     mở cửa sổ khi Pi vào desktop: autostart on [window|max|kiosk]
 
 BẢO TRÌ
-  config               xem cấu hình config/demo.yaml
+  config               xem cấu hình đang dùng
   update               lấy mã mới (nếu là bản git) và cài lại môi trường
   pack [tệp]           đóng gói mã để chép sang Pi khác (không kèm dữ liệu và .venv)
   uninstall            gỡ tự chạy và dịch vụ, giữ mã và dữ liệu
 
 KHI CÓ LỖI
+  Không chắc lỗi ở đâu       check
   Cổng 8100 đang bị dùng      status cho biết tiến trình nào; stop để dừng TACK_CONTROL cũ.
   Backend thoát ngay          logs (history/takt.log).
   Cửa sổ không mở            history/chromium.log. Thiếu Chromium: sudo apt install chromium
@@ -521,6 +679,11 @@ menu() {
     cat <<'EOF'
 
   TACK_CONTROL: Tact-time Monitor
+
+  HIỆN TRƯỜNG
+    d) Triển khai hiện trường (một lần là xong, chạy lại được)
+    c) Kiểm tra sẵn sàng
+    o) Mở lại màn hình trạm
 
   Giai đoạn 1 - Cài đặt lần đầu
     1) Cài đặt môi trường (gói apt + .venv)
@@ -560,6 +723,9 @@ EOF
     local c p a which
     read -r -p "Chọn: " c || return 0
     case "$c" in
+      d|D) read -r -p "  Cửa sổ: window, max hay kiosk (Enter = giữ kiểu đang cài, mặc định window): " a; run_item cmd_deploy $a ;;
+      c|C) run_item cmd_check ;;
+      o|O) a="$(sed -n 's/^Exec=.* ui //p' "$AUTOSTART" 2>/dev/null)"; setsid nohup bash "$HERE/deploy/pi/takt.sh" ui "${a:-window}" >>"$CHROME_LOG" 2>&1 </dev/null & ;;
       1) run_item cmd_install ;;
       2) run_item cmd_password set ;;
       3) run_item cmd_git_key ;;
@@ -594,6 +760,9 @@ main() {
     "") if [ -t 0 ] && [ -t 1 ]; then menu; else usage; fi ;;
     menu) menu ;;
     help|-h|--help) cmd_help ;;
+    deploy) cmd_deploy "$@" ;;
+    check) cmd_check "$@" ;;
+    ui) cmd_ui "$@" ;;
     install|setup) cmd_install ;;
     password) cmd_password "$@" ;;
     git-key) cmd_git_key ;;
@@ -609,7 +778,7 @@ main() {
     test) cmd_test "$@" ;;
     sim) cmd_sim "$@" ;;
     shot) cmd_shot "$@" ;;
-    logs) cmd_logs ;;
+    logs) cmd_logs "$@" ;;
     autostart) cmd_autostart "$@" ;;
     service) cmd_service "$@" ;;
     config) cmd_config ;;

@@ -23,6 +23,7 @@ py -3.14 -m venv .venv
 deploy\windows\run_dev.bat                       # the app from source on this PC, with its window (run_dev.bat test = pytest, run_dev.bat web = browser)
 deploy\windows\build_exe.bat                     # dist\TACK_CONTROL\TACK_CONTROL.exe (onedir, no console) + dist\TACK_CONTROL-win64.zip
 deploy\windows\deploy_to_pi.bat setup | test | verify all | verify line | verify ui   # real Raspberry Pi over SSH (target in deploy/windows/pi_target.ini, not committed)
+deploy\windows\deploy_to_pi.bat deploy [ADDR] | check | reboot   # field install: config/config.yaml, start at boot, station window (takt.sh deploy; double-click deploy_field.bat)
 ```
 
 ## Architecture (the part that needs several files to see)

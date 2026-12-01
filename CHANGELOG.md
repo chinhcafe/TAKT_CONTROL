@@ -2,6 +2,9 @@
 
 ## Chưa phát hành
 
+- Triển khai hiện trường một lệnh: `deploy_to_pi.bat deploy` (nhấp đúp: `deploy_field.bat`) hoặc `takt.sh deploy`; thêm `check`, `ui`, `reboot`. Chương trình đếm tự chạy khi bật Pi (dịch vụ user), cửa sổ tự mở khi vào desktop.
+- Tách cấu hình hiện trường (`config/config.yaml`, `data/tactmon.db`, GPIO) khỏi demo. Chặn `deploy` khi đang có ca; chặn demo và `verify gpio|ui|all` khi dịch vụ hiện trường đang chạy.
+- Đã kiểm trên Pi 400: tự chạy sau khởi động lại, cạnh GPIO 26/19 qua dịch vụ, tự chạy lại sau `kill -9`, 171 pytest.
 - Các cửa sổ phụ tự điều chỉnh kích thước theo nội dung và theo cửa sổ: màn đăng nhập và đổi mật khẩu là thẻ nhỏ; cửa sổ cài đặt rộng hết cửa sổ, cột tab thu hẹp dưới 900 px; các hộp thoại khác rộng theo nội dung (tối đa 720 px). Nút chế độ gọn chỉ áp dụng cho thẻ vị trí, dialog luôn ở kích thước đầy đủ.
 - Tín hiệu hoàn thành sản phẩm cài được ngay trong app (tab Tín hiệu): chân GPIO cho từng vị trí, hoặc USB (công tắc gõ phím), đổi có hiệu lực ngay. Có kiểm tra phần cứng: bảng đếm số lần nhận được và trạng thái chân, không tính sản phẩm trong lúc kiểm tra. Máy giữ nguồn cũ nếu chân mới không chạy.
 - Khung USB serial (`signals/serial_source.py`): đọc dòng văn bản, đổi thành kênh; có kiểm thử với cổng giả. Chưa nối phần cứng.

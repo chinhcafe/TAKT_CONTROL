@@ -53,6 +53,7 @@ deploy\windows\deploy_to_pi.bat setup                :: chép mã, tạo venv, c
 deploy\windows\deploy_to_pi.bat verify all           :: kiểm thử GPIO, evdev, cả ứng dụng, hiệu năng, dây chuyền
 deploy\windows\deploy_to_pi.bat verify line          :: chỉ phần dây chuyền (hub + 3 trạm trên Pi)
 deploy\windows\deploy_to_pi.bat get VERSION          :: lấy file từ Pi về history\pi_get\
+deploy\windows\deploy_to_pi.bat deploy pi@<địa-chỉ>  :: HIỆN TRƯỜNG: cài + tự chạy khi bật Pi (hoặc nhấp đúp deploy_field.bat)
 ```
 Trên chính Pi, mọi việc hằng ngày là một lệnh: `bash deploy/pi/takt.sh` (menu) hoặc `deploy/pi/takt.sh help`. `pi_setup.sh`, `pi_test.sh`, `pi_run.sh` trong `deploy/pi/` là các lối tắt của `takt.sh`.
 Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md). Kết quả đã kiểm thử trên Pi 400 thật: [docs/PI_TEST_REPORT.md](docs/PI_TEST_REPORT.md).
