@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành
+## v0.3.0 (2026-12-01) - triển khai hiện trường trên Pi, cài tín hiệu trong app
 
 - Triển khai hiện trường một lệnh: `deploy_to_pi.bat deploy` (nhấp đúp: `deploy_field.bat`) hoặc `takt.sh deploy`; thêm `check`, `ui`, `reboot`. Chương trình đếm tự chạy khi bật Pi (dịch vụ user), cửa sổ tự mở khi vào desktop.
 - Tách cấu hình hiện trường (`config/config.yaml`, `data/tactmon.db`, GPIO) khỏi demo. Chặn `deploy` khi đang có ca; chặn demo và `verify gpio|ui|all` khi dịch vụ hiện trường đang chạy.
