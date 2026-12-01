@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành
+## v0.4.0 (2026-12-01) - file cấu hình dây chuyền, chọn trạm ngay tại Pi
 
 - **Đổi trạm ngay tại Pi:** một file cấu hình dùng cho mọi Pi (nạp không nêu mã trạm: nạp phần chung, giữ cả file). Tab Công nhân có khung "Trạm của máy này": chọn trạm, xem trước và xác nhận trước khi tải vị trí, chân tín hiệu, danh sách công nhân của trạm đó. Máy chưa chọn trạm không bắt đầu ca được và có banner báo. `deploy_field.bat` để trống mã trạm là chọn sau tại máy.
 - **Mật khẩu quản lý không còn "chờ sẵn":** Chromium trên Pi đã lưu và tự điền mật khẩu. Ô mật khẩu báo trình duyệt không điền, hồ sơ trình duyệt của trạm được dọn mỗi lần mở cửa sổ (xóa mật khẩu đã lưu, tắt chức năng lưu, xóa bộ nhớ đệm), và giao diện luôn được tải lại từ máy chủ (trước đó có thể chạy bản cũ vài phút sau khi cập nhật).
