@@ -11,6 +11,13 @@ rem                                     FIELD DEPLOY in one command: SSH key if 
 rem                                     open the station screen, check.     (double-click version: deploy_field.bat)
 rem                                     Refused while a shift is open on the Pi (nothing is copied), unless "force".
 rem    deploy_to_pi.bat check           is the Pi ready for the floor? (no copy)
+rem    deploy_to_pi.bat line-import FILE.xlsx [STATION]
+rem                                     load the line configuration file into the Pi: checked on this PC, copied, previewed,
+rem                                     confirmed, applied (the service is stopped and started around it). Refused during a shift.
+rem                                     Without STATION the same file can go to every Pi: the shared part is loaded, the whole
+rem                                     file is kept on the Pi, and the station is chosen on the Pi's screen (Settings, Workers).
+rem    deploy_to_pi.bat line-export [DIR]
+rem                                     export the Pi's current configuration to DIR (default line_configs\)
 rem    deploy_to_pi.bat reboot          reboot the Pi, wait for it, then check that everything came up by itself
 rem    deploy_to_pi.bat host ADDR       set the Pi address (ADDR or user@ADDR); without ADDR it shows the current one
 rem    deploy_to_pi.bat config          change address, user, SSH port, folder (asks, Enter keeps the value)
@@ -84,6 +91,8 @@ if not defined CMD set "CMD=push"
 if /i "%CMD%"=="push"   goto do_push
 if /i "%CMD%"=="deploy" goto do_deploy
 if /i "%CMD%"=="check"  goto do_check
+if /i "%CMD%"=="line-import" goto do_line_import
+if /i "%CMD%"=="line-export" goto do_line_export
 if /i "%CMD%"=="reboot" goto do_reboot
 if /i "%CMD%"=="host"   goto do_host
 if /i "%CMD%"=="config" goto do_config
@@ -147,6 +156,43 @@ call :push_files
 if errorlevel 1 exit /b 1
 call :takt_remote deploy %MODE% %FORCE%
 exit /b %errorlevel%
+
+:do_line_import
+if "%~2"=="" (
+  echo usage: deploy_to_pi.bat line-import FILE.xlsx [STATION]
+  exit /b 1
+)
+if not exist "%~2" (
+  echo File not found: %~2
+  exit /b 1
+)
+rem find the mistakes here, before anything is sent
+set "LOCALPY=%ROOT%\.venv\Scripts\python.exe"
+if exist "%LOCALPY%" (
+  "%LOCALPY%" -m tactmon.linefile check "%~f2"
+  if errorlevel 1 exit /b 1
+)
+ssh %SSH_OPTS% %DEST% "mkdir -p ~/%PI_DIR%/history"
+if errorlevel 1 exit /b 1
+scp -q -P %PI_PORT% -o StrictHostKeyChecking=accept-new "%~f2" %DEST%:%PI_DIR%/history/line_import.xlsx
+if errorlevel 1 exit /b 1
+call :takt_remote line-import history/line_import.xlsx %3
+set "RC=%errorlevel%"
+rem the file holds worker names: do not leave a copy behind
+ssh %SSH_OPTS% %DEST% "rm -f ~/%PI_DIR%/history/line_import.xlsx"
+exit /b %RC%
+
+:do_line_export
+set "EDEST=%~2"
+if not defined EDEST set "EDEST=%ROOT%\line_configs"
+call :takt_remote line-export history/line_export.xlsx
+if errorlevel 1 exit /b 1
+if not exist "%EDEST%" mkdir "%EDEST%"
+scp -q -P %PI_PORT% -o StrictHostKeyChecking=accept-new %DEST%:%PI_DIR%/history/line_export.xlsx "%EDEST%\line_%PI_HOST%.xlsx"
+if errorlevel 1 exit /b 1
+ssh %SSH_OPTS% %DEST% "rm -f ~/%PI_DIR%/history/line_export.xlsx"
+echo Saved: %EDEST%\line_%PI_HOST%.xlsx
+exit /b 0
 
 :do_check
 call :takt_remote check
@@ -252,7 +298,7 @@ rem ----------------------------------------------------------------------------
 echo Copying %ROOT%
 echo      to %DEST%:~/%PI_DIR%   ^(port %PI_PORT%^)
 rem CRLF is stripped from the shell scripts after unpacking (a CRLF shebang makes bash fail with "bad interpreter").
-tar -cf - -C "%ROOT%" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=*.pyc --exclude=.pytest_cache --exclude=graphify-out --exclude=data --exclude=history --exclude=docs/screenshots --exclude=config/config.yaml --exclude=pi_target.ini --exclude=deploy/windows --exclude=dist --exclude=build --exclude=*.egg-info . | ssh %SSH_OPTS% %DEST% "export LC_ALL=C && mkdir -p ~/%PI_DIR% && cd ~/%PI_DIR% && cat > .push_new.tar && tar -tf .push_new.tar | grep -v '/$' | sed 's#^\./##' | sort > .push_new.list && if [ -f .push_manifest ]; then comm -23 .push_manifest .push_new.list | xargs -r -d '\n' rm -f --; fi && tar -xf .push_new.tar && rm -f .push_new.tar && mv .push_new.list .push_manifest && find deploy -type f -name '*.sh' -exec sed -i 's/\r$//' {} + && chmod +x deploy/pi/*.sh && echo copied: $(wc -l < .push_manifest) files"
+tar -cf - -C "%ROOT%" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=*.pyc --exclude=.pytest_cache --exclude=graphify-out --exclude=data --exclude=history --exclude=docs/screenshots --exclude=config/config.yaml --exclude=pi_target.ini --exclude=*.xlsx --exclude=line_configs --exclude=deploy/windows --exclude=dist --exclude=build --exclude=*.egg-info . | ssh %SSH_OPTS% %DEST% "export LC_ALL=C && mkdir -p ~/%PI_DIR% && cd ~/%PI_DIR% && cat > .push_new.tar && tar -tf .push_new.tar | grep -v '/$' | sed 's#^\./##' | sort > .push_new.list && if [ -f .push_manifest ]; then comm -23 .push_manifest .push_new.list | xargs -r -d '\n' rm -f --; fi && tar -xf .push_new.tar && rm -f .push_new.tar && mv .push_new.list .push_manifest && find deploy -type f -name '*.sh' -exec sed -i 's/\r$//' {} + && chmod +x deploy/pi/*.sh && echo copied: $(wc -l < .push_manifest) files"
 if errorlevel 1 (
   echo.
   echo The copy FAILED. Check the target with:  deploy_to_pi.bat show   and change it with:  deploy_to_pi.bat config

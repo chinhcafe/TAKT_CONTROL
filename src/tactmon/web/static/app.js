@@ -162,6 +162,48 @@
   function applyUiMode() {
     const mode = st.compact && st.snap && st.snap.shift ? "compact" : "full";
     if (document.body.dataset.ui !== mode) { document.body.dataset.ui = mode; st.chartDirty = true; }
+    if (windowState() !== st.winState) scheduleFit();
+  }
+  // --- the window follows the screen density. Chromium's app window on the Pi has no desktop client to resize it,
+  //     but the page may resize its own window (checked on the Pi: labwc / Wayland). With a window client
+  //     (Windows) the client does it and the page stays out of the way.
+  function windowState() { return !(st.snap && st.snap.shift) ? "idle" : st.compact ? "compact" : "full"; }
+  let fitTimer = null, fitTries = 0;
+  // one pending run at most: the state arrives many times a second, and restarting the timer each time would never let it fire
+  function scheduleFit(delay = 150) { if (fitTimer) return; fitTimer = setTimeout(() => { fitTimer = null; fitWindow(); }, delay); }
+  function fitWindow() {
+    if (!st.cfg || st.cfg.window_client || st.noFit || typeof window.resizeTo !== "function") return;
+    const availW = screen.availWidth || 1280, availH = screen.availHeight || 800;
+    // opened maximised or as a kiosk: the window already is the screen, leave it alone
+    if (st.winState === undefined && !document.fullscreenElement && innerWidth >= availW - 2 && innerHeight >= availH - 2) { st.noFit = true; return; }
+    const state = windowState();
+    if (state === "full") {
+      // A window cannot be moved on Wayland, so growing it would push its bottom off the screen: use the whole screen.
+      // The toggle button is a user action, which is what the browser requires for full screen.
+      st.winState = state;
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => window.resizeTo(Math.min(1280, availW), Math.min(800, availH)));
+      }
+      return;
+    }
+    if (document.fullscreenElement) {                // leaving the full screen: the window comes back at its old size, then is fitted
+      document.exitFullscreen().then(() => scheduleFit(300)).catch(() => {});
+      return;
+    }
+    let w = 820, hgt = 560;                          // idle: the "no shift" screen
+    if (state === "compact") {                        // just the panels: measure the lowest one, nothing is guessed
+      const stage = $("#stage"), panels = [...document.querySelectorAll("#stage .panel")];
+      if (!panels.length) { if (fitTries++ < 10) scheduleFit(200); return; }
+      const bottom = Math.max(...panels.map((p) => p.getBoundingClientRect().bottom)) + (stage ? stage.scrollTop : 0);
+      w = 820; hgt = Math.ceil(bottom + 8);
+    }
+    w = Math.min(w, Math.floor(availW * 0.98));
+    hgt = Math.min(hgt, Math.floor(availH * 0.94));  // never taller than the screen (title bar and panel come on top)
+    fitTries = 0; st.winState = state;
+    if (Math.abs(innerWidth - w) > 4 || Math.abs(innerHeight - hgt) > 4) {
+      window.resizeTo(w + (outerWidth - innerWidth), hgt + (outerHeight - innerHeight));
+      if (state === "compact") setTimeout(() => { if (windowState() === "compact") fitWindow(); }, 400);  // layout settles after the resize
+    }
   }
   function updateUiButton() {
     const b = $("#btn-ui"); if (!b) return;
@@ -174,10 +216,17 @@
     const n = st.cfg ? st.cfg.positions.length : 1;
     api("POST", "/api/v1/window/mode", { mode: st.compact ? "compact" : "full", positions: n }).catch(() => {});
   }
+  // Esc leaves the full screen: that is the same as pressing the "smaller" button
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && st.compact === false && st.snap && st.snap.shift) {
+      st.compact = true; applyUiMode(); updateUiButton(); postWindowMode(); st.chartDirty = true;
+    }
+  });
   function toggleUi() {
     st.compact = !st.compact;
     applyUiMode(); updateUiButton(); postWindowMode();
     st.chartDirty = true;
+    scheduleFit();
   }
   function updateSoundButton() {
     const b = $("#btn-sound"); if (!b) return;
@@ -734,7 +783,7 @@
     function showLogin(msg) {
       stopTimer();
       sizeFor("small");
-      const pw = h("input", { type: "password", "data-autofocus": "1", autocomplete: "off", "aria-label": t("admin.password") });
+      const pw = h("input", { type: "password", "data-autofocus": "1", autocomplete: "new-password", "aria-label": t("admin.password") });
       const err = h("p", { class: "err", hidden: !msg }, msg || "");
       const go = async () => {
         try {
@@ -755,7 +804,7 @@
     }
     function showChange() {
       sizeFor("small");
-      const o = h("input", { type: "password", autocomplete: "off", "data-autofocus": "1" }), n1 = h("input", { type: "password", autocomplete: "off" }), n2 = h("input", { type: "password", autocomplete: "off" });
+      const o = h("input", { type: "password", autocomplete: "new-password", "data-autofocus": "1" }), n1 = h("input", { type: "password", autocomplete: "new-password" }), n2 = h("input", { type: "password", autocomplete: "new-password" });
       const err = h("p", { class: "err", hidden: true });
       const go = async () => {
         if (n1.value !== n2.value) { err.hidden = false; err.textContent = t("admin.mismatch"); return; }
@@ -770,7 +819,7 @@
       if (!st.admin.token) return showLogin();
       if (st.admin.mustChange) return showChange();
       sizeFor("wide");
-      const tabs = ["products", "workers", "shifts", "alerts", "system", "signals", "line", "ops", "history", "password"];
+      const tabs = ["products", "workers", "shifts", "alerts", "system", "signals", "line", "linefile", "ops", "history", "password"];
       let cur = settingsTab || "products";
       const pane = h("div", { class: "pane" });
       const sess = h("div", { class: "sess" });
@@ -811,6 +860,17 @@
   const aa = (method, path, body) => api(method, path, body, { admin: true });
 
   const tabViews = {
+    async linefile(pane, ctx) {
+      window.LineFileUI.mount(pane, {
+        h, t, errText, toast, base: "/api/v1/admin/linefile", exportName: "day-chuyen.xlsx",
+        hint: t("linefile.stationHint") + (lineLocked() ? " " + t("linefile.pairedHint") : ""),
+        locked: st.snap && (st.snap.shift || st.snap.recovery) ? t("linefile.lockedByShift") : null,
+        headers: () => { st.admin.lastUse = performance.now(); return { "X-Admin-Token": st.admin.token || "" }; },
+        onAuthError: () => { st.admin.token = null; ctx.toLogin(t("admin.expired")); },
+        onApplied: loadConfig,
+      });
+    },
+
     async signals(pane, ctx) {
       const cfg = await aa("GET", "/api/v1/admin/signals");
       const root = h("div", {});
@@ -941,6 +1001,13 @@
       const positions = st.cfg.positions;
       let cur = st.workerPos && positions.some((p) => p.id === st.workerPos) ? st.workerPos : positions[0].id;
       const box = h("div", { class: "pane" });
+      // which station of the line file this machine is: changed here, after a confirmation that lists what will change
+      window.LineFileUI.stationCard(pane, {
+        h, t, errText, toast, base: "/api/v1/admin/linefile", openModal,
+        headers: () => { st.admin.lastUse = performance.now(); return { "X-Admin-Token": st.admin.token || "" }; },
+        onAuthError: () => { st.admin.token = null; ctx.toLogin(t("admin.expired")); },
+        onChanged: async () => { await loadConfig(); ctx.reload(); },
+      });
       const posSel = h("select", { "aria-label": t("admin.workers.position") },
         ...positions.map((p) => h("option", { value: p.id, selected: p.id === cur }, p.name)));
       posSel.addEventListener("change", () => { cur = st.workerPos = posSel.value; draw(); });
@@ -1159,7 +1226,7 @@
     },
 
     async password(pane) {
-      const o = inp("password", "", { autocomplete: "off" }), n1 = inp("password", "", { autocomplete: "off" }), n2 = inp("password", "", { autocomplete: "off" });
+      const o = inp("password", "", { autocomplete: "new-password" }), n1 = inp("password", "", { autocomplete: "new-password" }), n2 = inp("password", "", { autocomplete: "new-password" });
       const msg = h("p", { class: "err", hidden: true });
       add(pane, h("p", { class: "hint" }, t("admin.changeHint")), field(t("admin.oldPassword"), o), field(t("admin.newPassword"), n1), field(t("admin.newPassword2"), n2), msg,
         h("div", { class: "row" }, h("button", { class: "btn blue", onclick: async () => {
@@ -1194,6 +1261,7 @@
     const root = $("#banners");
     const items = [];
     if (!st.online) items.push(h("div", { class: "banner offline", role: "alert" }, st.everConnected ? t("app.offline", { host: location.host }) : t("app.connecting")));
+    if (st.cfg && st.cfg.station_pending) items.push(h("div", { class: "banner warn", role: "alert" }, t("app.stationPending")));
     const r = st.snap && st.snap.recovery;
     if (r && r.clock_behind) items.push(h("div", { class: "banner warn" }, t("app.clockBehind")));
     if (st.snap && st.snap.shift) {
@@ -1253,6 +1321,6 @@
       } catch (e) { /* offline banner handles it */ }
     }, 3000);
   }
-  window.TactUI = { h, add, t, api, toast, errText, openModal, num, secs, dur, signed, mmss, icon, field, inp, V, st };
+  window.TactUI = { h, add, t, api, toast, errText, openModal, num, secs, dur, signed, mmss, icon, field, inp, V, st, fitWindow };
   boot();
 })();

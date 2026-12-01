@@ -1,5 +1,18 @@
 # Changelog
 
+## Chưa phát hành
+
+- **Đổi trạm ngay tại Pi:** một file cấu hình dùng cho mọi Pi (nạp không nêu mã trạm: nạp phần chung, giữ cả file). Tab Công nhân có khung "Trạm của máy này": chọn trạm, xem trước và xác nhận trước khi tải vị trí, chân tín hiệu, danh sách công nhân của trạm đó. Máy chưa chọn trạm không bắt đầu ca được và có banner báo. `deploy_field.bat` để trống mã trạm là chọn sau tại máy.
+- **Mật khẩu quản lý không còn "chờ sẵn":** Chromium trên Pi đã lưu và tự điền mật khẩu. Ô mật khẩu báo trình duyệt không điền, hồ sơ trình duyệt của trạm được dọn mỗi lần mở cửa sổ (xóa mật khẩu đã lưu, tắt chức năng lưu, xóa bộ nhớ đệm), và giao diện luôn được tải lại từ máy chủ (trước đó có thể chạy bản cũ vài phút sau khi cập nhật).
+- **Cửa sổ trạm tự co theo chế độ:** chưa có ca 820×560; compact co đúng vừa nội dung; chế độ đầy đủ là toàn màn hình (Esc hoặc nút để quay về). Chỉ khi chưa có chương trình cửa sổ của máy tính (Windows tự co cửa sổ bằng launcher).
+- **Biểu tượng "Giám sát Tact Time"** (đồng hồ bấm giờ có nút Start) cho shortcut trên desktop Pi, menu và file exe (`deploy/icon/`). Bấm khi cửa sổ đang mở thì hỏi đóng cửa sổ cũ và mở lại (chương trình đếm không bị gián đoạn): `takt.sh app`. Windows (exe, `run_dev.bat`): mở bản thứ hai thì hỏi đóng bản đang chạy.
+
+- **File cấu hình dây chuyền (.xlsx):** nạp sản phẩm, ca và giờ nghỉ, công nhân, lý do chờ, ngưỡng, trạm, vị trí và chân tín hiệu từ một file; xem trước thêm / sửa / ngừng dùng; lỗi báo theo sheet, dòng, cột; xuất cấu hình đang chạy; tải file mẫu.
+- Nạp được ở tab mới "File cấu hình" của trạm và của hub (tạo được chuyền mới từ file), bằng `python -m tactmon.linefile`, `takt.sh line-import|line-export|line-template`, `deploy_to_pi.bat line-import|line-export`; `deploy_field.bat` hỏi file sau khi cài.
+- Sheet "Hướng dẫn" ghi quy tắc cho từng cột, lỗi thường gặp và cách sửa; có danh sách chọn cho kiểu chuyền, xử lý cycle ngắn, bắt buộc ghi chú, loại tín hiệu. `python -m tactmon.linefile guide FILE` cập nhật hai phần này cho file đã có, giữ dữ liệu và lưu bản sao.
+- Mã chuyền không phân biệt hoa thường (`JAT1` = `jat1`). Lỗi mã nói rõ quy tắc. Cảnh báo khi một vị trí không có công nhân nào để chọn.
+- Thêm thư viện `openpyxl` (chỉ nạp khi đọc, ghi file). `*.xlsx` và `line_configs/` bị loại khỏi git và khỏi gói chép sang Pi.
+
 ## v0.3.0 (2026-12-01) - triển khai hiện trường trên Pi, cài tín hiệu trong app
 
 - Triển khai hiện trường một lệnh: `deploy_to_pi.bat deploy` (nhấp đúp: `deploy_field.bat`) hoặc `takt.sh deploy`; thêm `check`, `ui`, `reboot`. Chương trình đếm tự chạy khi bật Pi (dịch vụ user), cửa sổ tự mở khi vào desktop.

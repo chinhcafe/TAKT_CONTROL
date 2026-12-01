@@ -392,6 +392,28 @@ body[data-ui="compact"] .banner.line { font-size: 13px; }
 .spark { width: 100%; height: 56px; color: var(--blue); display: block; }
 .sum .sum-card strong { font-size: 16px; }
 
+/* ---- line configuration file ---- */
+.lf-out { display: flex; flex-direction: column; gap: 10px; }
+.lf-actions { justify-content: flex-start; }
+.lf-station { display: grid; gap: 8px; }
+.lf-station h3, .lf-station p { margin: 0; }
+.lf-station .now { font-size: 18px; }
+.lf-station .now .k { color: var(--ink2); font-size: 16px; }
+.lf-pick { justify-content: flex-start; flex-wrap: wrap; }
+.lf-pick select { flex: 1 1 280px; width: auto; min-width: 0; }
+.lf-modal-body { display: grid; gap: 10px; max-height: 52vh; overflow: auto; }
+.lf-confirm { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lf-confirm .hint { flex: 1 1 280px; margin: 0; }
+input[type=file] { font-size: 17px; padding: 8px 0; max-width: 100%; }
+.lf-change h3 { margin: 0; }
+.lf-change ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; font-size: 16px; overflow-wrap: anywhere; }
+.lf-add { color: var(--ink); }
+.lf-chg { color: var(--ink); }
+.lf-del { color: var(--red); font-weight: 700; }
+table.t tr.lf-error td { background: var(--red-bg); }
+.lf-issues td { overflow-wrap: anywhere; }
+.lf-out .tbl-scroll { flex: none; }
+
 .chip.bad { background: var(--red-bg); color: var(--red); }
 .sig-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 12px; }
 .kind-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 6px 0 10px; }

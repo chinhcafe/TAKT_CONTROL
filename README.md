@@ -60,6 +60,15 @@ Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.m
 
 > GPIO của Pi chỉ chịu **3,3 V**. Tín hiệu nhà máy 12/24 V phải qua optocoupler hoặc relay.
 
+## Cấu hình dây chuyền bằng một file Excel
+
+Sản phẩm, ca và giờ nghỉ, công nhân, lý do chờ, trạm và vị trí của cả chuyền nằm trong một file `.xlsx`: sao chép, sửa trên PC, rồi nạp trên màn hình (Cài đặt → File cấu hình), ở hub, hoặc bằng `deploy_to_pi.bat line-import`. Luôn có xem trước; có lỗi thì báo theo sheet, dòng, cột và không đổi gì. Xuất ngược cấu hình đang chạy ra file được. Chi tiết: [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md).
+
+```bat
+.venv\Scripts\python -m tactmon.linefile template mau.xlsx    :: file mẫu
+.venv\Scripts\python -m tactmon.linefile check mau.xlsx       :: chỉ kiểm tra
+```
+
 ## Tài liệu
 
 | | |

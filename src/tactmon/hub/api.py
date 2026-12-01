@@ -7,10 +7,14 @@ Permission is checked on the server for every call: an admin sees every line, a 
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Header
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, Body, Header
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from .. import linefile
+from ..linefile.sample import sample
+from ..web.xlsx_response import XLSX, xlsx_response
+from . import linefile as linefile_hub
 from .auth import HubAuth
 from .service import HubService
 from .store import HubStore
@@ -169,6 +173,64 @@ def build_router(store: HubStore, auth: HubAuth, service: HubService) -> APIRout
     def line_config(line_id: str, patch: dict, x_hub_token: str | None = Header(default=None)) -> dict:
         auth.check(x_hub_token, line_id)
         return {"version": store.set_config(line_id, patch)}
+
+    # ------------------------------------------------------------ line file --
+    # /linefile/*: the line named in the file (a new one can be created, admin only).
+    # /lines/{line_id}/linefile/*: into the line chosen on screen.
+    def file_target(doc, line_id: str | None, token: str | None) -> str:
+        who = auth.check(token)
+        target = linefile_hub.target_line(doc, line_id)
+        exists = any(ln["id"] == target for ln in store.list_lines())
+        auth.check(token, target if exists else None, admin_only=not exists)
+        return target
+
+    def file_preview(line_id: str | None, data: bytes, token: str | None) -> dict:
+        auth.check(token)  # no parsing for strangers
+        doc, warnings = linefile.load(data)
+        target = file_target(doc, line_id, token)
+        plan, create = linefile_hub.preview(store, doc, target)
+        return {"stations": [], "needs_station": False, "warnings": [w.to_dict() for w in warnings],
+                "line_id": target, "creates_line": create, "plan": plan.to_dict()}
+
+    def file_apply(line_id: str | None, data: bytes, digest: str, token: str | None) -> dict:
+        auth.check(token)
+        doc, _warnings = linefile.load(data)
+        target = file_target(doc, line_id, token)
+        return {"line_id": target, "plan": linefile_hub.apply(store, doc, target, digest).to_dict(), "signal_error": None}
+
+    @r.post("/linefile/preview")
+    def file_preview_any(data: bytes = Body(media_type=XLSX), x_hub_token: str | None = Header(default=None)) -> dict:
+        return file_preview(None, data, x_hub_token)
+
+    @r.post("/linefile/apply")
+    def file_apply_any(digest: str, data: bytes = Body(media_type=XLSX),
+                       x_hub_token: str | None = Header(default=None)) -> dict:
+        return file_apply(None, data, digest, x_hub_token)
+
+    @r.get("/linefile/template")
+    def file_template_any(x_hub_token: str | None = Header(default=None)) -> Response:
+        auth.check(x_hub_token)
+        return xlsx_response(linefile.write(sample()), "mau-day-chuyen.xlsx")
+
+    @r.post("/lines/{line_id}/linefile/preview")
+    def file_preview_line(line_id: str, data: bytes = Body(media_type=XLSX),
+                          x_hub_token: str | None = Header(default=None)) -> dict:
+        return file_preview(line_id, data, x_hub_token)
+
+    @r.post("/lines/{line_id}/linefile/apply")
+    def file_apply_line(line_id: str, digest: str, data: bytes = Body(media_type=XLSX),
+                        x_hub_token: str | None = Header(default=None)) -> dict:
+        return file_apply(line_id, data, digest, x_hub_token)
+
+    @r.get("/lines/{line_id}/linefile/export")
+    def file_export_line(line_id: str, x_hub_token: str | None = Header(default=None)) -> Response:
+        auth.check(x_hub_token, line_id)
+        return xlsx_response(linefile.write(linefile_hub.export(store, line_id)), f"day-chuyen-{line_id}.xlsx")
+
+    @r.get("/lines/{line_id}/linefile/template")
+    def file_template_line(line_id: str, x_hub_token: str | None = Header(default=None)) -> Response:
+        auth.check(x_hub_token, line_id)
+        return xlsx_response(linefile.write(sample()), "mau-day-chuyen.xlsx")
 
     @r.post("/lines/{line_id}/pairing")
     def pairing(line_id: str, body: PairingBody, x_hub_token: str | None = Header(default=None)) -> dict:

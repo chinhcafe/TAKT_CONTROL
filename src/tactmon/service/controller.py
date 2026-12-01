@@ -37,6 +37,8 @@ from ..core.models import (
 )
 from ..core.shift import ShiftEngine
 from ..core.summary import build_shift_summary
+from ..linefile.model import LineDoc
+from ..linefile.plan import Plan, plan_station, station_doc
 from ..signals.base import SignalEvent
 from ..storage.repository import Repository, profile_from_json
 from .export import write_shift_csv
@@ -81,6 +83,14 @@ class ManagedByLine(TactError):
 
 class SettingsLocked(TactError):
     code = "settings_locked_during_shift"  # positions cannot change while a shift is open
+
+
+class StationNotChosen(TactError):
+    code = "station_not_chosen"  # a line file with several stations was loaded and nobody chose this Pi's station yet
+
+
+class PlanChanged(TactError):
+    code = "line_file_changed"  # the settings moved between the preview and the apply: preview again
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +332,140 @@ class StationController:
         self._notify()
         return result
 
+    # ----------------------------------------------------------- line file ---
+    def _line_file_state(self) -> dict:
+        r = self.repo
+
+        def profile(p: ShiftProfile) -> dict:
+            return {"name": p.name,
+                    "start_time": p.start_time.strftime("%H:%M") if p.start_time else None,
+                    "end_time": p.end_time.strftime("%H:%M") if p.end_time else None,
+                    "breaks": [[w.start.strftime("%H:%M"), w.end.strftime("%H:%M")] for w in p.breaks]}
+
+        product_src, profile_src = r.product_sources(), r.profile_sources()
+        products = [{"code": p.code, "name": p.name, "target_tact_s": p.target_tact_s} for p in r.list_products()]
+        profiles = [profile(p) for p in r.list_profiles()]
+        workers = r.list_workers()
+        return {
+            "tunables": tunables_to_dict(self.settings),
+            "paired": self._line["paired"],
+            "line_id": self._line["line_id"] or r.get_meta("linefile_line_id") or "",
+            "mode": self._line["mode"] or r.get_meta("linefile_line_mode") or "",
+            "all_products": products,
+            "all_profiles": profiles,
+            "all_workers": workers,
+            "products": [p for p in products if product_src.get(p["code"]) == "local"],
+            "profiles": [p for p in profiles if profile_src.get(p["name"]) == "local"],
+            "workers": [w for w in workers if w["source"] == "local"],
+            "line_workers": {(w["position_id"], w["code"]) for w in workers if w["source"] == "line"},
+            "station_key": r.get_meta("linefile_station_key") or None,
+        }
+
+    def preview_line_file(self, doc: LineDoc, station_key: str | None = None) -> Plan:
+        with self._lock:
+            return plan_station(doc, station_key, self._line_file_state())
+
+    def apply_line_file(self, doc: LineDoc, station_key: str | None = None, expect_digest: str | None = None) -> Plan:
+        """Write what the preview showed, all or nothing. Refused while a shift is open or waiting for recovery."""
+        return self._apply_doc(doc, station_key, expect_digest, "all")
+
+    # --- the Pi keeps the whole file, so its station can be changed on its own screen
+    def _stored_doc(self) -> LineDoc | None:
+        raw = self.repo.get_meta("linefile_doc")
+        if not raw:
+            return None
+        try:
+            return LineDoc.from_json(json.loads(raw))
+        except (TypeError, ValueError, KeyError):
+            log.exception("the stored line file cannot be read; ignored")
+            return None
+
+    def station_pending(self) -> bool:
+        return self.repo.get_meta("linefile_station_pending") == "1"
+
+    def line_stations(self) -> dict:
+        """What the "this machine is station ..." card shows."""
+        with self._lock:
+            doc = self._stored_doc()
+            if doc is None or not doc.stations:
+                return {"has_file": False, "current": None, "pending": False, "stations": [], "shift_open": self._shift is not None}
+            workers = doc.workers or []
+            stations = []
+            for s in doc.stations:
+                ids = {p.position_id for p in s.positions}
+                n = sum(1 for w in workers if w.station.casefold() in ("", s.key.casefold()) and (not w.position or w.position in ids))
+                stations.append({"key": s.key, "name": s.name, "positions": len(s.positions), "workers": n})
+            return {"has_file": True, "current": self.repo.get_meta("linefile_station_key") if not self.station_pending() else None,
+                    "pending": self.station_pending(), "stations": stations,
+                    "shift_open": self._shift is not None or self._pending_row is not None}
+
+    def preview_station_change(self, station_key: str) -> Plan:
+        with self._lock:
+            doc = self._stored_doc()
+            if doc is None:
+                raise NotFound("no line file is stored on this machine")
+            if not station_key:
+                raise NotFound("choose a station")
+            return plan_station(doc, station_key, self._line_file_state(), scope="station")
+
+    def apply_station_change(self, station_key: str, expect_digest: str | None = None) -> Plan:
+        """Change this machine to another station of the stored line file (positions, signals, roster only)."""
+        with self._lock:
+            doc = self._stored_doc()
+            if doc is None:
+                raise NotFound("no line file is stored on this machine")
+            if not station_key:
+                raise NotFound("choose a station")
+            return self._apply_doc(doc, station_key, expect_digest, "station", keep_doc=True)
+
+    def _apply_doc(self, doc: LineDoc, station_key: str | None, expect_digest: str | None, scope: str,
+                   keep_doc: bool = False) -> Plan:
+        with self._lock:
+            if self._shift is not None or self._pending_row is not None:
+                raise SettingsLocked("end the current shift before importing a line file")
+            plan = plan_station(doc, station_key, self._line_file_state(), scope=scope)
+            if expect_digest is not None and plan.digest != expect_digest:
+                raise PlanChanged("the settings changed after the preview")
+            draft = Settings(**{**self.settings.__dict__})
+            if plan.tunables:
+                apply_tunables(draft, plan.tunables)  # validates everything before the first write
+            now = self.clock.now().utc
+            with self.repo.transaction():
+                if plan.products is not None:
+                    self.repo.replace_local_products(plan.products, now)
+                if plan.profiles is not None:
+                    self.repo.replace_local_profiles(plan.profiles)
+                if plan.workers is not None:
+                    self.repo.replace_local_workers(plan.workers, now)
+                if plan.tunables:
+                    local = tunables_to_dict(draft)
+                    if self._line["paired"]:
+                        for k in LINE_MANAGED:
+                            local.pop(k, None)
+                    self.repo.set_setting("tunables", local, now)
+                station = doc.station(plan.station) if plan.station else None
+                if station is not None:
+                    self.repo.set_meta("linefile_station_key", station.key)
+                    self.repo.set_meta("linefile_station_order", str(station.order))
+                    self.repo.set_meta("linefile_station_pending", "0")
+                elif plan.deferred:
+                    self.repo.set_meta("linefile_station_pending", "1")  # shifts wait until a station is chosen on the screen
+                if not keep_doc and doc.stations:
+                    self.repo.set_meta("linefile_doc", json.dumps(doc.to_json(), ensure_ascii=False))
+                if doc.line_id and not keep_doc:
+                    self.repo.set_meta("linefile_line_id", doc.line_id)
+                if doc.mode and not keep_doc:
+                    self.repo.set_meta("linefile_line_mode", doc.mode)
+            if plan.tunables:
+                apply_tunables(self.settings, plan.tunables)
+        self._notify()
+        return plan
+
+    def export_line_doc(self) -> LineDoc:
+        with self._lock:
+            return station_doc(self._line_file_state(), self.repo.get_meta("linefile_station_key") or "T1",
+                               int(self.repo.get_meta("linefile_station_order") or 1))
+
     def public_config(self) -> dict:
         s = self.settings
         t = tunables_to_dict(s)
@@ -329,6 +473,7 @@ class StationController:
             "station_id": s.station_id,
             "line_name": s.line_name,
             "station_name": s.station_name,
+            "station_pending": self.station_pending(),
             "require_worker": s.require_worker,
             "hub_enabled": s.hub.enabled,
             "line": self.line_info(),
@@ -470,6 +615,8 @@ class StationController:
                 raise RecoveryPending("resume or discard the interrupted shift first")
             if self._shift is not None:
                 raise ShiftAlreadyOpen("a shift is already open")
+            if self.station_pending():
+                raise StationNotChosen("choose this machine's station first (Settings > Workers)")
             rows = self._resolve_workers(workers)
             now = self.clock.now()
             shift_id = self._new_id()

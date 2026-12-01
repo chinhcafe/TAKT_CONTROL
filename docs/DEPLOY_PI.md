@@ -34,6 +34,26 @@ Khi dịch vụ hiện trường đang chạy, `verify gpio|ui|all` và các l�
 
 Các mục 1 đến 3 bên dưới (`install_pi.sh`, `/opt/tactmon`) là cách cài cũ cho máy chuyên dụng; **chưa được thử trên Pi thật**. Không dùng chung với `deploy`. Với cách khuyên dùng, đường dẫn là `~/TAKT_CONTROL` và cổng 8100.
 
+## Cấu hình một dây chuyền mới bằng file Excel
+
+1. Lấy file mẫu (Cài đặt → File cấu hình → "Tải file mẫu") hoặc xuất cấu hình của chuyền tương tự ("Xuất cấu hình hiện tại").
+2. Sửa trên PC bằng Excel. Sheet "Hướng dẫn" trong file ghi quy tắc cho từng cột (file cũ: `.venv\Scripts\python -m tactmon.linefile guide <file.xlsx>` để cập nhật hướng dẫn, dữ liệu giữ nguyên). Một file chứa cả chuyền: phần chung và từng trạm (T1, T2, …) với vị trí, chân GPIO.
+3. Nạp, một trong hai cách:
+   - **Trên màn hình:** Cài đặt → File cấu hình → chọn file (USB) → chọn trạm của máy này → xem trước → Áp dụng.
+   - **Từ PC:** `deploy\windows\deploy_to_pi.bat line-import <file.xlsx> T1` (kiểm tra trên PC, chép sang Pi, xem trước, hỏi xác nhận, dừng dịch vụ, nạp, chạy lại). `deploy_field.bat` cũng hỏi file này sau khi cài. Thêm `--yes` ở chỗ mã trạm nếu file chỉ có một trạm và không muốn bị hỏi.
+   - **Cùng một file cho mọi Pi (không nêu mã trạm):** máy nạp phần chung (chuyền, sản phẩm, ca, lý do chờ, ngưỡng, công nhân dùng chung) và **giữ cả file** trong cơ sở dữ liệu của nó. Máy **chưa bắt đầu ca được** cho tới khi leader mở Cài đặt → Công nhân → khung \"Trạm của máy này\", chọn trạm, đọc bản xem trước (vị trí, chân tín hiệu, danh sách công nhân sẽ đổi gì) rồi xác nhận. Sau này vẫn đổi được ở đúng chỗ đó (không đổi được khi đang có ca); đổi trạm không ghi đè sản phẩm, ca hay ngưỡng đã chỉnh trên màn hình. Nạp lại file đã cập nhật mà không nêu trạm thì máy giữ trạm đang có.
+4. Có hub: nạp file ở **hub** trước (Quản lý dây chuyền → File cấu hình; chuyền chưa có thì được tạo từ Mã chuyền), ghép các trạm, rồi nạp cùng file đó tại từng trạm để lấy vị trí và tín hiệu.
+5. Thử công tắc: Cài đặt → Tín hiệu → Kiểm tra phần cứng.
+
+Trên Pi cũng có `takt.sh line-import | line-export | line-template` (menu `n`, `x`). Lấy cấu hình đang chạy về PC: `deploy_to_pi.bat line-export` (lưu vào `line_configs\`).
+
+Cần biết:
+- Không nạp được khi đang có ca. Một lỗi trong file thì không đổi gì.
+- Sheet có dữ liệu **thay toàn bộ** phần đó: xem kỹ mục "ngừng dùng" ở bản xem trước. Nếu đã sửa trên màn hình sau lần nạp trước, hãy xuất ra file trước rồi sửa trên file đó.
+- File xuất từ một trạm chỉ chứa trạm đó: giữ file gốc của cả chuyền.
+- File chứa họ tên công nhân. `*.xlsx` và `line_configs/` không được đưa vào git, `push` cũng không chép chúng.
+- Pi cần thư viện `openpyxl` (tự cài khi `deploy` có Internet).
+
 ## 0. Chuẩn bị phần cứng (đọc trước khi nối dây)
 
 > **GPIO của Pi chỉ chịu 3,3 V.** Tín hiệu hoàn thành của nhà máy thường là 12 V hoặc 24 V: bắt buộc đi qua **optocoupler** (ví dụ PC817 + điện trở hạn dòng) hoặc **relay** để ra tiếp điểm khô. Nối trực tiếp 12/24 V vào chân GPIO sẽ làm hỏng Pi.

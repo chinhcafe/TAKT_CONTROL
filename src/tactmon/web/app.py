@@ -17,12 +17,14 @@ from datetime import time as dtime
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Body, Depends, FastAPI, Header, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .. import __version__
+from .. import __version__, linefile
+from ..linefile.sample import sample
+from .xlsx_response import xlsx_response
 from ..config import SUGGESTED_GPIO_PINS, ConfigError, Settings, signals_from_patch
 from ..core.breaks import BreakWindow, parse_hhmm
 from ..core.models import (
@@ -54,6 +56,8 @@ from ..service.controller import (
     ManagedByLine,
     NoActiveShift,
     NotFound,
+    PlanChanged,
+    StationNotChosen,
     RecoveryPending,
     SettingsLocked,
     ShiftAlreadyOpen,
@@ -95,6 +99,9 @@ _STATUS: dict[type, int] = {
     InvalidPairingCode: 422,
     StationAuthFailed: 401,
     SyncError: 502,
+    linefile.LineFileError: 422,
+    PlanChanged: 409,
+    StationNotChosen: 409,
 }
 
 
@@ -125,6 +132,11 @@ class WindowBridge:
     @property
     def supported(self) -> bool:
         return self._client_supported and (self._clock.now().mono - self._seen) <= self.FRESH_S
+
+    @property
+    def client_active(self) -> bool:
+        """A desktop window client reported in recently (it resizes the window itself)."""
+        return (self._clock.now().mono - self._seen) <= self.FRESH_S
 
 
 # ---------------------------------------------------------------- bodies ----
@@ -327,6 +339,8 @@ def create_app(
     async def _tact_error(_: Request, exc: TactError) -> JSONResponse:
         status = next((s for t, s in _STATUS.items() if isinstance(exc, t)), 400)
         body: dict[str, Any] = {"error": exc.code, "message": str(exc)}
+        if isinstance(exc, linefile.LineFileError):
+            body["issues"] = [i.to_dict() for i in exc.issues]
         if isinstance(exc, InvalidPassword):
             body["attempts_left"] = exc.attempts_left
         if isinstance(exc, Locked):
@@ -397,6 +411,7 @@ def create_app(
         cfg = ctrl.public_config()
         cfg["suggested_profile_id"] = ctrl.suggest_profile_id()
         cfg["pin_supported"] = window.supported
+        cfg["window_client"] = window.client_active
         cfg["pinned"] = window.desired
         cfg["admin_must_change"] = auth.must_change
         cfg["version"] = __version__
@@ -616,6 +631,55 @@ def create_app(
         f = next(p for p in files if p.name.endswith(f"_{kind}.csv"))
         return FileResponse(f, media_type="text/csv", filename=f.name)
 
+    # --------------------------------------------------------- line file ----
+    # The body is the xlsx file itself (no multipart). The apply sends the same bytes plus the digest of the preview.
+    @app.post("/api/v1/admin/linefile/preview")
+    def linefile_preview(station: str | None = None, data: bytes = Body(media_type="application/octet-stream"),
+                         _: str = Depends(admin)) -> dict:
+        doc, warnings = linefile.load(data)
+        stations = [{"key": s.key, "name": s.name, "positions": len(s.positions)} for s in doc.stations or []]
+        return {"stations": stations, "warnings": [w.to_dict() for w in warnings],
+                "plan": ctrl.preview_line_file(doc, station or None).to_dict()}
+
+    @app.post("/api/v1/admin/linefile/apply")
+    def linefile_apply(digest: str, station: str | None = None,
+                       data: bytes = Body(media_type="application/octet-stream"), _: str = Depends(admin)) -> dict:
+        doc, _warnings = linefile.load(data)
+        plan = ctrl.apply_line_file(doc, station or None, digest)
+        return {"plan": plan.to_dict(), "signal_error": _follow_signals(plan)}
+
+    def _follow_signals(plan) -> str | None:
+        """The new wiring replaces the running source; if it cannot start, the old one keeps running."""
+        if host is not None and host.reconfigurable and "channel_map" in plan.tunables:
+            try:
+                host.apply(settings.signals)
+            except SignalStartError as exc:
+                log.warning("settings applied, but the signal source did not follow: %s", exc)
+                return str(exc)
+        return None
+
+    # change the station of this machine to another one of the line file kept here
+    @app.get("/api/v1/admin/linefile/stations")
+    def linefile_stations(_: str = Depends(admin)) -> dict:
+        return ctrl.line_stations()
+
+    @app.post("/api/v1/admin/linefile/station/preview")
+    def linefile_station_preview(station: str, _: str = Depends(admin)) -> dict:
+        return {"plan": ctrl.preview_station_change(station).to_dict()}
+
+    @app.post("/api/v1/admin/linefile/station/apply")
+    def linefile_station_apply(station: str, digest: str, _: str = Depends(admin)) -> dict:
+        plan = ctrl.apply_station_change(station, digest)
+        return {"plan": plan.to_dict(), "signal_error": _follow_signals(plan)}
+
+    @app.get("/api/v1/admin/linefile/export")
+    def linefile_export(_: str = Depends(admin)) -> Response:
+        return xlsx_response(linefile.write(ctrl.export_line_doc()), "day-chuyen.xlsx")
+
+    @app.get("/api/v1/admin/linefile/template")
+    def linefile_template(_: str = Depends(admin)) -> Response:
+        return xlsx_response(linefile.write(sample()), "mau-day-chuyen.xlsx")
+
     # ---------------------------------------------------------------- dev ----
     if settings.dev_mode:
 
@@ -658,5 +722,17 @@ def create_app(
 
         app.include_router(build_router(*line_hub))
 
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    app.mount("/", _RevalidatedStatic(directory=STATIC_DIR, html=True), name="static")
     return app
+
+
+class _RevalidatedStatic(StaticFiles):
+    """The browser may keep the files but must ask again each time (a cheap 304 on the same machine).
+
+    Without it Chromium reuses a script for minutes (heuristic freshness), so after an update the window could run
+    the old screen on the new program."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response

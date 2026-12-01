@@ -145,6 +145,30 @@ Quyết định của chủ sở hữu (trả lời 7 câu hỏi trong `docs/DE_
 * **Đồng thời**: hub dùng **kết nối SQLite riêng + khóa** (kết nối chung với luồng điều khiển của trạm làm hỏng con trỏ đọc khi COMMIT chồng nhau; lỗi này chỉ lộ ở kiểm thử đa tiến trình, có test hồi quy `test_hub_store_is_safe_against_the_stations_own_threads`).
 * **Giao diện**: ở trạm: nút công nhân (đổi người), biểu ngữ dây chuyền/hub, tab Cài đặt → Dây chuyền, mục bị khóa chỉ xem; ở hub: "Quản lý dây chuyền" (đăng nhập leader): Tổng quan, Cấu hình chuyền, Trạm (mã ghép), Báo cáo, Tài khoản (ảnh 31–40 trong `docs/screenshots/`).
 
+## 5c. File cấu hình dây chuyền (.xlsx)
+
+Mục đích: cài một chuyền mới bằng cách sao chép và sửa một file, thay vì nhập tay từng mục. Mã: `src/tactmon/linefile/`.
+
+**Quyết định (chủ dự án, 2026-12-01):**
+- Định dạng xlsx, sửa trên PC. Không cài bảng tính lên Pi: đổi nhỏ tại hiện trường làm trên màn hình Cài đặt rồi xuất ra file.
+- **Cơ sở dữ liệu là nơi chạy thật.** File chỉ có tác dụng khi nạp; chương trình không đọc file lúc khởi động. Phương án "file là chuẩn duy nhất" bị loại vì đổi tact hay thêm người giữa ca sẽ bất tiện.
+- Dùng cho cả chuyền không hub và có hub; nạp trên giao diện hoặc khi triển khai từ PC.
+
+**Sheet:** Chuyền (mã, tên, kiểu, ngưỡng cảnh báo, giới hạn cycle) · Sản phẩm · Ca (tối đa 3 khoảng nghỉ) · Công nhân (mã trạm, mã vị trí có thể trống) · Lý do chờ · Trạm (mã trạm **trong file**, không phải `station_id`) · Vị trí (chân GPIO hoặc phím USB). File không chứa mật khẩu, mã ghép hub, `station_id`.
+
+**Quy tắc nạp:**
+- Đọc và kiểm tra cả file trước; lỗi trả về mã ổn định kèm sheet, dòng, cột. Có một lỗi thì không ghi gì.
+- `plan.py` (hàm thuần) tính thay đổi; xem trước và áp dụng dùng chung kết quả đó. Áp dụng gửi kèm `digest` của bản xem trước, khác thì từ chối (`line_file_changed`).
+- Sheet có dữ liệu thay toàn bộ phần đó (chỉ mục `source='local'`; mục bỏ đi chuyển `active=0`, lịch sử giữ nguyên). Sheet vắng hoặc chỉ có tiêu đề: giữ nguyên, để một sheet trống không xóa sạch danh sách. Công nhân: nếu không dòng nào dành cho trạm này thì danh sách của trạm giữ nguyên.
+- Ghi trong một giao dịch (`StationController.apply_line_file`). Từ chối khi đang có ca hoặc ca chờ phục hồi.
+- Trạm đã ghép hub: chỉ nạp tên trạm, vị trí, tín hiệu, công nhân ghi rõ mã trạm đó.
+- Hub (`hub/linefile.py`) ghi qua `HubStore.create_line`/`update_line`/`set_config` nên trạm kéo về như mọi sửa đổi khác: không có đường đồng bộ thứ ba. Hub chỉ giữ công nhân dùng chung cả chuyền. Tạo chuyền mới từ file: chỉ admin.
+- **Một file cho mọi Pi, chọn trạm tại máy (2026-12-01):** nạp không nêu trạm thì chỉ nạp phần chung; cả file được giữ ở `meta.linefile_doc`; cờ `linefile_station_pending` chặn `start_shift` (`StationNotChosen`, banner trên màn hình) cho tới khi chọn trạm. Đổi trạm (`apply_station_change`, `plan_station(scope="station")`) chỉ đụng phần riêng của trạm: tên, vị trí, tín hiệu, danh sách công nhân (thay hết, kể cả rỗng); sản phẩm, ca, ngưỡng không bị ghi lại. Có xem trước và `digest` như nạp file. Nạp lại file mà không nêu trạm thì giữ trạm đang có nếu file còn trạm đó.
+- Loại tín hiệu `giữ nguyên`: chỉ đổi vị trí. Trạm giả lập hoặc USB serial xuất ra loại này, để nạp lại không âm thầm đổi dây.
+- `openpyxl` chỉ được import khi đọc hoặc ghi file: thiếu thư viện thì trạm vẫn đếm.
+
+**Giới hạn:** file xuất từ một trạm chỉ chứa trạm đó (giữ file gốc của cả chuyền làm bản chính). Trạm lưu tên chuyền nhưng không dùng kiểu chuyền; kiểu chỉ có ý nghĩa ở hub.
+
 ## 6. Phục hồi mất điện
 
 Mỗi thao tác ghi record **và** checkpoint trong **một transaction**; `heartbeat()` mỗi 5 s. Khi khởi động thấy ca `open`: hộp thoại **Tiếp tục ca / Kết thúc ca** (chưa đếm tín hiệu cho tới khi chọn). Tiếp tục: dựng lại engine từ checkpoint + log (giữ cả nhãn nhiễu, cycle đã hoàn tác, chế độ chờ đang mở); khoảng gián đoạn **không** tính. Kết thúc: đóng ca tại `last_seen_utc`, vẫn xuất CSV. Mốc monotonic không sống qua khởi động lại nên được đặt lại; chỉ số cộng dồn được giữ.

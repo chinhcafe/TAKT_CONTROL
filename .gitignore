@@ -7,6 +7,9 @@ config/config.yaml
 graphify-out/
 deploy/windows/pi_target.ini
 history/
+# line configuration files hold worker names: never committed
+*.xlsx
+line_configs/
 dist/
 build/
 *.egg-info/

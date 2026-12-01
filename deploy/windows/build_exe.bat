@@ -37,7 +37,7 @@ if /i "%~1"=="console" set "WINDOWED=--console"
 
 echo Building %APP_NAME% ...
 "%VPY%" -m PyInstaller --noconfirm --clean --onedir %WINDOWED% --name "%APP_NAME%" ^
-  --splash "%HERE%splash.png" --paths "%ROOT%\src" ^
+  --splash "%HERE%splash.png" --icon "%ROOT%\deploy\icon\takt-control.ico" --paths "%ROOT%\src" ^
   --distpath "%ROOT%\dist" --workpath "%ROOT%\build" --specpath "%ROOT%\build" ^
   --collect-submodules tactmon --collect-data tactmon --collect-all uvicorn --collect-all webview ^
   "%ROOT%\%ENTRY%" || exit /b 1

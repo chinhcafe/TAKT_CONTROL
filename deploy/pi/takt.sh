@@ -89,6 +89,7 @@ cmd_install() {
   if ! { "$PY" -m pip install --quiet --upgrade pip && "$PY" -m pip install --quiet -e ".[web,dev]"; }; then
     "$PY" -c 'import tactmon, fastapi, uvicorn, websockets, yaml' 2>/dev/null || die "pip install lỗi (xem thông báo phía trên). Lần cài đầu cần Internet."
     warn "pip lỗi (không có Internet?). Thư viện đã cài từ trước vẫn dùng được, đi tiếp."
+    "$PY" -c 'import openpyxl' 2>/dev/null || warn "Thiếu openpyxl: trạm vẫn đếm, nhưng chưa nạp/xuất được file cấu hình chuyền. Chạy lại khi có Internet."
   fi
   mkrun
   head1 "Xong"
@@ -165,6 +166,8 @@ open_window() { # $1 = WxH | max | kiosk
     kiosk) extra=(--kiosk); size=1920x1080 ;;
   esac
   w="${size%x*}"; h="${size#*x}"
+  # the browser must not remember the manager password (it would fill it in and open Settings for anybody)
+  window_open || python3 "$HERE/deploy/pi/chrome_profile.py" "$CHROME_PROFILE" >/dev/null 2>&1 || true
   local flags=("${extra[@]}" "--user-data-dir=$CHROME_PROFILE" --password-store=basic --no-first-run --no-default-browser-check --noerrdialogs
                --disable-session-crashed-bubble --disable-features=Translate,TranslateUI
                --autoplay-policy=no-user-gesture-required --disable-gpu
@@ -218,6 +221,11 @@ cmd_run() { # a station, with its window on the Pi screen (asks, unless --window
     esac
     shift
   done
+  if [ "$window" != no ] && [ $# -eq 0 ] && { svc_active || is_running; }; then
+    say "TACK_CONTROL đã chạy nền: dùng lại chương trình đang chạy (không khởi động bản thứ hai)."
+    cmd_app
+    return
+  fi
   if [ "$window" = ask ]; then
     if [ -t 0 ]; then
       local ans
@@ -279,6 +287,48 @@ cmd_unwindow() {
   if pkill -u "$(id -u)" -f -- "user-data-dir=$CHROME_PROFILE"; then say "Đã đóng cửa sổ."; else say "Không có cửa sổ nào đang mở."; fi
 }
 
+ask_yes_no() { # TITLE TEXT YES-LABEL NO-LABEL -> 0 = yes. Terminal question, or a window when started from an icon.
+  local title="$1" text="$2" yes="$3" no="$4"
+  if [ -n "${TAKT_ASK:-}" ]; then [ "$TAKT_ASK" = yes ]; return; fi # automation / tests
+  if [ -t 0 ] && [ -t 1 ]; then
+    local a
+    printf '\n%s\n%s\n' "$title" "$text"
+    read -r -p "  [y] $yes   [n] $no (Enter = n): " a || true
+    case "$a" in y|Y) return 0 ;; *) return 1 ;; esac
+  fi
+  screen_env
+  if have zenity; then
+    local rc=0 err
+    # LC_ALL: with a non-UTF-8 locale zenity rejects every accented argument ("This option is not available")
+    err="$(LC_ALL=C.UTF-8 zenity --question --title="$title" --text="$text" --ok-label="$yes" --cancel-label="$no" --width=460 2>&1 >/dev/null)" || rc=$?
+    case "$rc" in
+      0) return 0 ;;   # yes
+      1) return 1 ;;   # no, or the window was closed
+      *) printf 'zenity không hiện được hộp thoại (mã %s): %s\n' "$rc" "$(printf '%s' "$err" | grep -v AT-SPI | head -n 2)" >&2
+         return 1 ;;   # cannot ask: what runs stays as it is
+    esac
+  fi
+  return 1 # nobody to ask: what runs stays as it is
+}
+
+cmd_app() { # the desktop icon and the menu: open the operating screen; asks before replacing a window that is already open
+  local mode="${1:-$(sed -n 's/^Exec=.* ui //p' "$AUTOSTART" 2>/dev/null)}"
+  mode="${mode:-window}"
+  if window_open; then
+    ask_yes_no "TACK_CONTROL đang chạy" "Cửa sổ giám sát đang mở.
+Chương trình đếm chạy nền và KHÔNG bị gián đoạn khi đóng cửa sổ.
+
+Đóng cửa sổ cũ và mở cửa sổ mới?" "Đóng và mở lại" "Giữ nguyên" || { say "Giữ nguyên cửa sổ đang mở."; return 0; }
+    pkill -u "$(id -u)" -f -- "user-data-dir=$CHROME_PROFILE" 2>/dev/null || true
+    local i
+    for i in $(seq 1 20); do window_open || break; sleep 0.25; done
+    window_open && { pkill -9 -u "$(id -u)" -f -- "user-data-dir=$CHROME_PROFILE" 2>/dev/null || true; sleep 1; }
+  fi
+  # no service and nothing running (a development Pi): start the program too
+  if ! api_up && ! svc_enabled && ! is_running; then start_backend; fi
+  cmd_ui "$mode"
+}
+
 cmd_ui() { # the station screen: waits for the backend, opens once. Used by autostart and the menu shortcut.
   local mode="${1:-window}" size
   case "$mode" in window) size=820x560 ;; max|kiosk) size="$mode" ;; *) die "ui window|max|kiosk" ;; esac
@@ -299,19 +349,22 @@ cmd_logs() { # "logs -n" prints the last lines and returns
 }
 
 # ── tự chạy ────────────────────────────────────────────────────────────────────────────────────────────────────────
-desktop_entry() { # $1 = target file, $2 = window mode, $3 = extra line
+desktop_entry() { # $1 = target file, $2 = "ui MODE" (silent, for autostart) or "app MODE" (asks, for the icon), $3 = extra line
   mkdir -p "$(dirname "$1")"
   cat >"$1" <<EOF
 [Desktop Entry]
 Type=Application
-Name=TACK_CONTROL
-Comment=Giám sát tact time
-Exec=bash "$HERE/deploy/pi/takt.sh" ui $2
-Icon=utilities-system-monitor
+Name=Giám sát Tact Time
+Comment=Mở màn hình vận hành
+Exec=bash "$HERE/deploy/pi/takt.sh" $2
+Icon=$HERE/deploy/icon/takt-control.png
 Terminal=false
 Categories=Utility;
 $3
 EOF
+  chmod +x "$1"
+  # a trusted launcher starts at once; an untrusted one makes the desktop ask "Execute?" first
+  have gio && gio set "$1" metadata::trusted true >/dev/null 2>&1 || true
 }
 
 cmd_autostart() {
@@ -319,10 +372,11 @@ cmd_autostart() {
     on)
       local mode="${2:-window}"
       case "$mode" in window|max|kiosk) ;; *) die "autostart on [window|max|kiosk]" ;; esac
-      desktop_entry "$AUTOSTART" "$mode" "X-GNOME-Autostart-enabled=true"
-      desktop_entry "$MENU_ENTRY" "$mode" ""
-      [ -d "$HOME/Desktop" ] && { desktop_entry "$HOME/Desktop/takt-control.desktop" "$mode" ""; chmod +x "$HOME/Desktop/takt-control.desktop"; }
-      say "Đã bật tự mở cửa sổ ($mode) khi vào desktop, và tạo biểu tượng TACK_CONTROL để mở lại."
+      desktop_entry "$AUTOSTART" "ui $mode" "X-GNOME-Autostart-enabled=true"
+      desktop_entry "$MENU_ENTRY" "app $mode" ""
+      [ -d "$HOME/Desktop" ] && desktop_entry "$HOME/Desktop/takt-control.desktop" "app $mode" ""
+      say "Đã bật tự mở cửa sổ ($mode) khi vào desktop, và tạo biểu tượng \"Giám sát Tact Time\" trên desktop và trong menu."
+      say "Bấm biểu tượng khi cửa sổ đã mở: hỏi có đóng cửa sổ cũ và mở lại không (chương trình đếm không bị gián đoạn)."
       say "Pi cần vào thẳng desktop: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin" ;;
     off) rm -f "$AUTOSTART" "$MENU_ENTRY" "$HOME/Desktop/takt-control.desktop"; say "Đã tắt tự mở khi vào desktop." ;;
     status) if [ -f "$AUTOSTART" ]; then say "tự mở khi vào desktop: BẬT ($(sed -n 's/^Exec=.* ui //p' "$AUTOSTART"))"; else say "tự mở khi vào desktop: tắt"; fi ;;
@@ -451,6 +505,9 @@ cmd_check() { # is this Pi ready for the floor? exit 1 when something would stop
     bad "backend không trả lời cổng $PORT"
   fi
   if window_open; then ok "cửa sổ đang mở trên màn hình"; else bad "cửa sổ chưa mở (takt.sh ui; xem history/chromium.log)"; fi
+  if api_up && curl -fs -m 3 "http://127.0.0.1:$PORT/api/v1/config" 2>/dev/null | grep -q '"station_pending": *true'; then
+    bad "máy chưa có trạm nên chưa bắt đầu ca được: mở Cài đặt > Công nhân và chọn trạm của máy"
+  fi
   if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then ok "giờ máy đã đồng bộ NTP: $(date '+%F %T %Z')"
   else note "giờ máy CHƯA đồng bộ NTP ($(date '+%F %T')). Pi không có pin đồng hồ: không có mạng thì kiểm tra giờ trước ca."; fi
   local thr; thr="$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)"
@@ -460,6 +517,53 @@ cmd_check() { # is this Pi ready for the floor? exit 1 when something would stop
   say ""
   if [ "$bad" = 0 ]; then say "SẴN SÀNG."; else say "CHƯA SẴN SÀNG: $bad mục lỗi."; return 1; fi
 }
+
+# ── file cấu hình dây chuyền (.xlsx) ───────────────────────────────────────────────────────────────────────────────
+linefile() { "$VENV_PY" -m tactmon.linefile "$@"; }
+
+cmd_line_import() { # FILE [STATION] [--yes] [--preview]: check, preview, confirm, stop the service, apply, start it again
+  need_venv
+  local file="" station="" yes="" preview="" a
+  for a in "$@"; do
+    case "$a" in --yes) yes=1 ;; --preview) preview=1 ;; *) if [ -z "$file" ]; then file="$a"; else station="$a"; fi ;; esac
+  done
+  [ -n "$file" ] || die "line-import FILE.xlsx [mã trạm] [--yes] [--preview]"
+  [ -f "$file" ] || die "Không thấy file $file."
+  local args=(import "$file" --config "$CONF" --db "$DB")
+  [ -n "$station" ] && args+=(--station "$station")
+  head1 "Xem trước file cấu hình (dữ liệu: $DB)"
+  local seen=0
+  linefile "${args[@]}" --preview || seen=$?
+  [ "$seen" = 3 ] && return 0 # nothing to change: the running station is left alone
+  [ "$seen" = 0 ] || die "Chưa đổi gì."
+  [ -n "$preview" ] && return 0
+  ! shift_open || die "Đang có ca làm việc (hoặc chờ phục hồi): kết thúc ca rồi nạp lại. Chưa đổi gì."
+  if [ -z "$yes" ]; then
+    local ok_
+    read -r -p "Áp dụng? (y/N): " ok_ || true
+    [ "$ok_" = y ] || [ "$ok_" = Y ] || { say "Chưa đổi gì."; return 2; }
+  fi
+  local restart="" rc=0
+  if svc_active; then
+    restart=1; sysd stop takt-control || die "Không dừng được dịch vụ. Chưa đổi gì."
+  elif is_running; then
+    die "TACK_CONTROL đang chạy ngoài dịch vụ. Chạy  takt.sh stop  rồi nạp lại. Chưa đổi gì."
+  fi
+  head1 "Áp dụng"
+  linefile "${args[@]}" --yes || rc=$?
+  if [ -n "$restart" ]; then
+    sysd start takt-control && wait_api 40 || die "Dịch vụ không khởi động lại được. Xem: takt.sh logs -n"
+    say "Dịch vụ đã chạy lại."
+  fi
+  return $rc
+}
+
+cmd_line_export() { # [FILE]
+  need_venv; mkrun
+  linefile export "${1:-$RUN/line_export.xlsx}" --config "$CONF" --db "$DB"
+}
+
+cmd_line_template() { need_venv; mkrun; linefile template "${1:-$RUN/line_template.xlsx}"; }
 
 # ── kiểm thử và kiểm chứng ─────────────────────────────────────────────────────────────────────────────────────────
 cmd_test() {
@@ -595,7 +699,7 @@ cmd_pack() {
   head1 "Đóng gói mã vào $out"
   tar -czf "$out" -C "$HERE" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude='*.pyc' \
       --exclude=.pytest_cache --exclude=graphify-out --exclude=dist --exclude=build --exclude=history --exclude=data \
-      --exclude=deploy/windows --exclude='config/config.yaml' --transform "s,^\./,TACK_CONTROL/," . || die "tar lỗi."
+      --exclude=deploy/windows --exclude='config/config.yaml' --exclude='*.xlsx' --exclude=line_configs --transform "s,^\./,TACK_CONTROL/," . || die "tar lỗi."
   say "Xong: $out ($(du -h "$out" | cut -f1))"
   say "Trên Pi đích:  mkdir -p ~/TAKT_CONTROL && tar -xzf $(basename "$out") -C ~/TAKT_CONTROL --strip-components=1 && cd ~/TAKT_CONTROL && bash deploy/pi/takt.sh install"
 }
@@ -620,8 +724,18 @@ TRIỂN KHAI HIỆN TRƯỜNG (một lệnh, chạy lại bao nhiêu lần cũng
                        mở cửa sổ ngay rồi kiểm tra. window = cửa sổ gọn 820x560; max = phóng to; kiosk = toàn màn hình
                        Đang có ca thì deploy từ chối (force: vẫn làm, sau đó phải bấm "Tiếp tục ca").
   check [--wait giây]  Pi đã sẵn sàng chưa (kể cả sau khi bật lại máy); mã thoát 1 nếu còn lỗi
-  ui [kiểu]            mở lại màn hình trạm (giống biểu tượng TACK_CONTROL trên desktop)
+  app [kiểu]           như bấm biểu tượng "Giám sát Tact Time" trên desktop: mở màn hình vận hành. Nếu cửa sổ đang mở thì
+                       hỏi có đóng cửa sổ cũ và mở lại không (chương trình đếm chạy nền không bị gián đoạn)
+  ui [kiểu]            mở màn hình trạm, im lặng nếu đã mở (dùng cho tự mở khi vào desktop)
   Sau đó trên màn hình: đổi mật khẩu admin, thêm sản phẩm, ca làm, công nhân, thử công tắc (Cài đặt > Tín hiệu).
+
+FILE CẤU HÌNH DÂY CHUYỀN (.xlsx: sản phẩm, ca, công nhân, lý do chờ, trạm, vị trí; sửa trên PC)
+  line-import FILE [mã trạm]   xem trước, hỏi xác nhận, dừng dịch vụ, nạp, chạy lại. Từ chối khi đang có ca.
+                               --preview: chỉ xem; --yes: không hỏi. Không nêu mã trạm: một file dùng cho mọi Pi; máy nạp phần
+                               chung, giữ cả file, và trạm được chọn trên màn hình (Cài đặt > Công nhân)
+  line-export [FILE]           xuất cấu hình hiện tại (mặc định history/line_export.xlsx)
+  line-template [FILE]         tạo file mẫu để điền
+  Cùng việc đó có trên màn hình: Cài đặt > File cấu hình.
 
 CÀI THỦ CÔNG TỪNG BƯỚC
   1. install           cài gói apt còn thiếu (python3-venv, lgpio, evdev, gpiozero, grim) và tạo .venv
@@ -683,7 +797,9 @@ menu() {
   HIỆN TRƯỜNG
     d) Triển khai hiện trường (một lần là xong, chạy lại được)
     c) Kiểm tra sẵn sàng
-    o) Mở lại màn hình trạm
+    o) Mở màn hình vận hành (hỏi nếu cửa sổ đang mở)
+    n) Nạp file cấu hình dây chuyền (.xlsx)
+    x) Xuất cấu hình hiện tại ra file .xlsx
 
   Giai đoạn 1 - Cài đặt lần đầu
     1) Cài đặt môi trường (gói apt + .venv)
@@ -725,7 +841,9 @@ EOF
     case "$c" in
       d|D) read -r -p "  Cửa sổ: window, max hay kiosk (Enter = giữ kiểu đang cài, mặc định window): " a; run_item cmd_deploy $a ;;
       c|C) run_item cmd_check ;;
-      o|O) a="$(sed -n 's/^Exec=.* ui //p' "$AUTOSTART" 2>/dev/null)"; setsid nohup bash "$HERE/deploy/pi/takt.sh" ui "${a:-window}" >>"$CHROME_LOG" 2>&1 </dev/null & ;;
+      n|N) read -r -e -p "  Đường dẫn file .xlsx: " a; read -r -p "  Mã trạm trong file (Enter nếu file chỉ có một trạm): " p; [ -n "$a" ] && run_item cmd_line_import "${a/#\~/$HOME}" $p ;;
+      x|X) run_item cmd_line_export ;;
+      o|O) setsid nohup bash "$HERE/deploy/pi/takt.sh" app >>"$CHROME_LOG" 2>&1 </dev/null & ;;
       1) run_item cmd_install ;;
       2) run_item cmd_password set ;;
       3) run_item cmd_git_key ;;
@@ -763,6 +881,7 @@ main() {
     deploy) cmd_deploy "$@" ;;
     check) cmd_check "$@" ;;
     ui) cmd_ui "$@" ;;
+    app) cmd_app "$@" ;;
     install|setup) cmd_install ;;
     password) cmd_password "$@" ;;
     git-key) cmd_git_key ;;
@@ -775,6 +894,9 @@ main() {
     window) cmd_window "$@" ;;
     unwindow) cmd_unwindow ;;
     line) cmd_line "$@" ;;
+    line-import) cmd_line_import "$@" ;;
+    line-export) cmd_line_export "$@" ;;
+    line-template) cmd_line_template "$@" ;;
     test) cmd_test "$@" ;;
     sim) cmd_sim "$@" ;;
     shot) cmd_shot "$@" ;;

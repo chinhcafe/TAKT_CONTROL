@@ -315,6 +315,31 @@ class Repository:
         ).fetchone()
         return dict(r) if r else None
 
+    # ------------------------------------------------- catalogue imported from a line file --
+    # Each one makes the LOCAL entries equal `items`. Entries pushed by the line hub are never deactivated.
+    def replace_local_products(self, items: list[dict], now: datetime) -> None:
+        self._db.execute("UPDATE products SET active=0, updated_utc=? WHERE source='local' AND active=1", (iso_utc(now),))
+        for it in items:
+            self.upsert_product(ProductSpec(it["code"], it["name"], float(it["target_tact_s"])), now)
+            self._db.execute("UPDATE products SET source='local' WHERE code=?", (it["code"],))
+
+    def replace_local_profiles(self, items: list[dict]) -> None:
+        self._db.execute("UPDATE shift_profiles SET active=0 WHERE source='local'")
+        for it in items:  # upsert by name: a name that was retired before comes back with its old id
+            self._db.execute(
+                """INSERT INTO shift_profiles(name, start_time, end_time, breaks_json, active, source) VALUES (?,?,?,?,1,'local')
+                   ON CONFLICT(name) DO UPDATE SET start_time=excluded.start_time, end_time=excluded.end_time,
+                       breaks_json=excluded.breaks_json, active=1, source='local'""",
+                (it["name"], it.get("start_time"), it.get("end_time"), json.dumps(it.get("breaks", []))),
+            )
+
+    def replace_local_workers(self, items: list[dict], now: datetime) -> None:
+        self._db.execute("UPDATE workers SET active=0, updated_utc=? WHERE source='local' AND active=1", (iso_utc(now),))
+        for it in items:
+            self.add_worker(it["position_id"], it["code"], it["name"], now)
+            self._db.execute("UPDATE workers SET source='local' WHERE position_id=? AND code=?",
+                             (it["position_id"], it["code"]))
+
     # ----------------------------------------------- catalogue pushed by the line hub --
     def sync_line_products(self, items: list[dict], now: datetime) -> None:
         """Make the line-sourced products equal `items`; local ones are never touched."""

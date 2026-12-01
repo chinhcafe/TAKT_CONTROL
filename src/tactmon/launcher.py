@@ -184,11 +184,102 @@ def run_window_client(url: str) -> int:
     return 0
 
 
+# ------------------------------------------------------------ an older copy is still running --
+def probe_instance(host: str, port: int, timeout: float = 1.5) -> dict | None:
+    """The program already answering on this port: {"shift_open": bool}, or None when the port is free / not ours."""
+    base = f"http://{host}:{port}"
+    try:
+        with urllib.request.urlopen(base + "/api/v1/config", timeout=timeout) as r:
+            json.loads(r.read())  # only this program answers with its own JSON here
+        with urllib.request.urlopen(base + "/api/v1/state", timeout=timeout) as r:
+            state = json.loads(r.read())
+    except (OSError, ValueError):
+        return None
+    return {"shift_open": bool(state.get("shift") or state.get("recovery"))}
+
+
+def ask_replace(info: dict) -> bool:
+    """Ask whether the running copy should be closed so this one can open. Anything unclear means: keep it."""
+    text = ("TACK_CONTROL đang chạy.\n\n"
+            "Ở bản này cửa sổ và chương trình đếm là MỘT tiến trình: đóng bản cũ là đóng cả hai.\n"
+            + ("ĐANG CÓ CA làm việc: ca sẽ dừng đếm và chờ 'Tiếp tục ca' ở lần mở sau.\n" if info["shift_open"] else "")
+            + "\nĐóng bản đang chạy và mở bản mới?")
+    title = "TACK_CONTROL đang chạy"
+    if os.name == "nt":  # portable: ok (guarded by os.name)
+        import ctypes
+
+        MB_YESNO, MB_ICONQUESTION, MB_TOPMOST, MB_DEFBUTTON2 = 0x4, 0x20, 0x40000, 0x100
+        answer = ctypes.windll.user32.MessageBoxW(0, text, title, MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_DEFBUTTON2)  # portable: ok
+        return answer == 6  # IDYES
+    if shutil.which("zenity") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        env = {**os.environ, "LC_ALL": "C.UTF-8"}
+        return subprocess.run(["zenity", "--question", "--title", title, "--text", text, "--ok-label", "Đóng và mở lại",
+                               "--cancel-label", "Giữ nguyên"], env=env, capture_output=True).returncode == 0
+    if sys.stdin and sys.stdin.isatty():
+        return input(text + " [y/N] ").strip().lower() == "y"
+    return False
+
+
+def listening_pid(port: int) -> int | None:
+    """The process that listens on a local TCP port."""
+    try:
+        if os.name == "nt":  # portable: ok (guarded by os.name)
+            out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=10).stdout
+            for line in out.splitlines():
+                cols = line.split()
+                if len(cols) >= 5 and cols[3] == "LISTENING" and cols[1].rsplit(":", 1)[-1] == str(port):
+                    return int(cols[4])
+        else:
+            out = subprocess.run(["ss", "-ltnp", f"sport = :{port}"], capture_output=True, text=True, timeout=10).stdout
+            import re
+
+            m = re.search(r"pid=(\d+)", out)
+            return int(m.group(1)) if m else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def stop_instance(port: int) -> bool:
+    """Close the running copy (and its window) and wait until the port is free."""
+    pid = listening_pid(port)
+    if pid is None or pid == os.getpid():
+        return False
+    if os.name == "nt":  # portable: ok (guarded by os.name)
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15)
+    else:
+        import signal
+
+        os.kill(pid, signal.SIGTERM)  # portable: ok (guarded by os.name)
+    for _ in range(40):
+        if listening_pid(port) is None:
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def may_start(host: str, port: int, probe=probe_instance, ask=ask_replace, stop=stop_instance) -> bool:
+    """False when an older copy runs and the user wants it kept (this copy must then not start)."""
+    info = probe(host, port)
+    if info is None:
+        return True
+    if not ask(info):
+        log.info("an older copy is running on port %s: kept", port)
+        return False
+    if not stop(port):
+        log.error("could not close the older copy on port %s", port)
+        return False
+    return True
+
+
 def run_window(settings: Any, args: Any, clock: Any) -> int:
     """`python -m tactmon --window`: backend and window in one process."""
     import uvicorn
 
     from .__main__ import build_app
+
+    if not may_start(settings.host, settings.port):
+        return 0
 
     app, _ctrl, _source, _sim = build_app(settings, clock, getattr(args, "random_sim", False), getattr(args, "seed", None),
                                           getattr(args, "sim_mean_pct", None))

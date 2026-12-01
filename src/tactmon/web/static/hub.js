@@ -32,7 +32,7 @@ window.HubUI = (function () {
     function showLogin(msgText) {
       stop();
       const user = inp("text", "", { autocomplete: "off", "data-autofocus": "1", "aria-label": T("username") });
-      const pw = inp("password", "", { autocomplete: "off", "aria-label": T("password") });
+      const pw = inp("password", "", { autocomplete: "new-password", "aria-label": T("password") });
       const err = h("p", { class: "err", hidden: !msgText }, msgText || "");
       const go = async () => {
         try {
@@ -52,7 +52,7 @@ window.HubUI = (function () {
       user.focus();
     }
     function showChange(oldPw) {
-      const n1 = inp("password", "", { autocomplete: "off", "data-autofocus": "1" }), n2 = inp("password", "", { autocomplete: "off" });
+      const n1 = inp("password", "", { autocomplete: "new-password", "data-autofocus": "1" }), n2 = inp("password", "", { autocomplete: "new-password" });
       const err = h("p", { class: "err", hidden: true });
       const go = async () => {
         if (n1.value !== n2.value) { err.hidden = false; err.textContent = t("admin.mismatch"); return; }
@@ -90,15 +90,16 @@ window.HubUI = (function () {
         return h("div", { class: "sum-card" }, h("h3", {}, T("newLine")), field(T("lineId"), id), field(T("lineName"), name), field(T("mode"), mode), err,
           h("button", { class: "btn blue small", onclick: async () => { try { await hapi("POST", "/lines", { id: id.value.trim(), name: name.value, mode: mode.value }); S.lineId = id.value.trim(); showMain(); } catch (e) { oops(err)(e); } } }, t("btn.add")));
       };
-      const tabList = () => ["overview", "config", "stations", "report"].concat(isAdmin ? ["users"] : []);
+      const tabList = () => ["overview", "config", "linefile", "stations", "report"].concat(isAdmin ? ["users"] : []);
       const drawTabs = () => R(tabs, ...tabList().map((k) => h("button", { class: "tab", role: "tab", "aria-selected": String(k === S.tab),
         onclick: () => { S.tab = k; drawTabs(); load(); } }, T("tabs." + k))));
 
       async function load() {
         stop();
         R(pane, );
-        if (!S.lineId && S.tab !== "users") { add(pane, h("p", { class: "hint" }, T("noLines"))); return; }
-        try { await views[S.tab](pane); } catch (e) { if (e.code !== "token_invalid") add(pane, h("p", { class: "err" }, errText(e))); }
+        // an admin may open the file tab before any line exists: the file creates it
+        if (!S.lineId && S.tab !== "users" && !(S.tab === "linefile" && isAdmin)) { add(pane, h("p", { class: "hint" }, T("noLines"))); return; }
+        try { await views[S.tab](pane, drawSide); } catch (e) { if (e.code !== "token_invalid") add(pane, h("p", { class: "err" }, errText(e))); }
       }
       R(body, 
         h("h2", {}, `${T("title")} · ${S.user.display_name || S.user.username}`),
@@ -221,6 +222,19 @@ window.HubUI = (function () {
             alerts: { orange_s: +o.value, red_s: +r.value, orange_max_frac: +of.value / 100, red_max_frac: +rf.value / 100 },
             limits: { floor_pct: +fl.value, ceiling_pct: +ce.value, short_policy: pol.value } }, aerr) }, t("btn.save"))));
         add(pane, msg);
+      },
+
+      // ---- line configuration file (.xlsx) ------------------------------------------
+      async linefile(pane, redrawSide) {
+        const id = S.lineId;
+        window.LineFileUI.mount(pane, {
+          h, t, errText, toast, hint: T("fileHint"), locked: null,
+          base: id ? `/api/v1/hub/lines/${encodeURIComponent(id)}/linefile` : "/api/v1/hub/linefile",
+          exportName: id ? `day-chuyen-${id}.xlsx` : null,
+          headers: () => { S.last = performance.now(); return { "X-Hub-Token": S.token || "" }; },
+          onAuthError: () => { S.token = null; stop(); showLogin(T("expired")); },
+          onApplied: async (r) => { S.lineId = r.line_id; S.lines = await hapi("GET", "/lines"); redrawSide(); },
+        });
       },
 
       // ---- stations + pairing ------------------------------------------------------

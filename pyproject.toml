@@ -9,6 +9,7 @@ description = "Tact time monitor for production stations (Raspberry Pi)"
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",
+    "openpyxl>=3.1",  # line configuration file (.xlsx), imported only when a file is read or written
 ]
 
 [project.optional-dependencies]
