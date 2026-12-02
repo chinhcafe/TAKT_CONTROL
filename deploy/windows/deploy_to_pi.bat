@@ -138,12 +138,8 @@ if defined NEWADDR (
 )
 set "DEST=%PI_USER%@%PI_HOST%"
 echo === Field deploy to %DEST%:~/%PI_DIR%
-ssh %SSH_OPTS% -o BatchMode=yes -o ConnectTimeout=10 %DEST% true >nul 2>nul
-if errorlevel 1 (
-  echo No SSH key on this Pi yet ^(or the Pi is not reachable^). Installing the key:
-  call :install_key
-  if errorlevel 1 exit /b 1
-)
+call :need_link
+if errorlevel 1 exit /b 1
 rem checked BEFORE copying: the running station serves its web files straight from the copied folder
 if not defined FORCE (
   ssh %SSH_OPTS% %DEST% "curl -fs -m 3 http://127.0.0.1:8100/api/v1/state | grep -q shift_id"
@@ -314,6 +310,37 @@ exit /b %errorlevel%
 :do_key
 call :install_key
 exit /b %errorlevel%
+
+:need_link
+rem Reach the Pi with the key we have. Retried: the Wi-Fi link to the Pi can drop for a few seconds.
+rem Only "Permission denied" means the key is not on the Pi yet; any other failure is the network.
+set "SSHERR=%TEMP%\takt_ssh_%RANDOM%.txt"
+set /a LINK_TRIES=0
+:link_try
+ssh %SSH_OPTS% -o BatchMode=yes -o ConnectTimeout=15 %DEST% true > "%SSHERR%" 2>&1
+if not errorlevel 1 (
+  del "%SSHERR%" >nul 2>nul
+  exit /b 0
+)
+set /a LINK_TRIES+=1
+if %LINK_TRIES% LSS 3 (
+  ping -n 4 127.0.0.1 >nul
+  goto link_try
+)
+findstr /i /c:"Permission denied" "%SSHERR%" >nul
+if not errorlevel 1 (
+  del "%SSHERR%" >nul 2>nul
+  echo No SSH key on this Pi yet. Installing the key:
+  call :install_key
+  exit /b %errorlevel%
+)
+echo.
+type "%SSHERR%"
+del "%SSHERR%" >nul 2>nul
+echo The Pi did not answer at %PI_HOST% port %PI_PORT% ^(3 tries^). Nothing was copied or changed.
+echo Check that the Pi is on, on the same network as this PC, and that its address is still %PI_HOST%
+echo ^(deploy_to_pi.bat show^). Then run this again.
+exit /b 1
 
 :install_key
 if not exist "%USERPROFILE%\.ssh\id_ed25519.pub" (

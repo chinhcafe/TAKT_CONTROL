@@ -1,5 +1,9 @@
 # Changelog
 
+## Chưa phát hành
+
+- **Triển khai hiện trường không còn báo "chưa có khóa" khi Pi chỉ tạm mất mạng:** `deploy_to_pi.bat` (và `deploy_field.bat`) kiểm tra kết nối tối đa 3 lần, mỗi lần chờ 15 giây. Chỉ cài khóa SSH khi Pi báo `Permission denied`; lỗi mạng thì in lỗi của ssh và dừng, không chép gì.
+
 ## v0.4.0 (2026-12-01) - file cấu hình dây chuyền, chọn trạm ngay tại Pi
 
 - **Đổi trạm ngay tại Pi:** một file cấu hình dùng cho mọi Pi (nạp không nêu mã trạm: nạp phần chung, giữ cả file). Tab Công nhân có khung "Trạm của máy này": chọn trạm, xem trước và xác nhận trước khi tải vị trí, chân tín hiệu, danh sách công nhân của trạm đó. Máy chưa chọn trạm không bắt đầu ca được và có banner báo. `deploy_field.bat` để trống mã trạm là chọn sau tại máy.

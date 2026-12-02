@@ -26,6 +26,8 @@ Không có PC: trên Pi chạy `bash deploy/pi/takt.sh deploy` (menu: `d`).
 | Màn hình | tự mở cửa sổ khi vào desktop (`window` 820x560, `max`, `kiosk`); biểu tượng TACK_CONTROL để mở lại. Sau khi bật máy, cửa sổ cần thêm vài chục giây để hiện |
 | Kiểm tra | in bảng OK/LỖI; `SẴN SÀNG` khi không còn lỗi |
 
+Nếu Pi tạm không trả lời (Wi-Fi chập chờn), công cụ thử lại 3 lần rồi dừng, không chép và không đổi gì. Chỉ khi Pi báo thiếu khóa (`Permission denied`) mới hỏi mật khẩu để cài khóa SSH.
+
 Đang có ca thì `deploy` từ chối (qua PC: không chép gì), vì khởi động lại dịch vụ sẽ ngừng đếm cho tới khi bấm "Tiếp tục ca". Thêm `force` nếu vẫn muốn. Các lệnh chép mã khác (`push`, `test`, `verify`) **không** có chốt này: không dùng trên trạm đang sản xuất.
 
 Việc làm một lần trên màn hình trạm sau khi cài: đổi mật khẩu admin (mặc định `admin`), đặt tên chuyền và trạm, thêm sản phẩm + tact, ca làm, công nhân, rồi thử công tắc ở Cài đặt → Tín hiệu → Kiểm tra phần cứng.
