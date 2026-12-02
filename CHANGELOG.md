@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành
+## v0.4.1 (2026-12-02) - sửa kiểm tra kết nối khi triển khai hiện trường
 
 - **Triển khai hiện trường không còn báo "chưa có khóa" khi Pi chỉ tạm mất mạng:** `deploy_to_pi.bat` (và `deploy_field.bat`) kiểm tra kết nối tối đa 3 lần, mỗi lần chờ 15 giây. Chỉ cài khóa SSH khi Pi báo `Permission denied`; lỗi mạng thì in lỗi của ssh và dừng, không chép gì.
 
