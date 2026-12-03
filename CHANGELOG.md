@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành - Pi cài bằng một lệnh, repo công khai
+## v0.5.1 (2026-12-03) - Pi cài bằng một lệnh, repo công khai
 
 - `deploy/pi/bootstrap_pi.sh` dùng HTTPS, không còn khóa SSH hay Deploy key: `bash <(curl -fsSL https://raw.githubusercontent.com/chinhcafe/TAKT_CONTROL/main/deploy/pi/bootstrap_pi.sh)`. Repo bị từ chối (chưa công khai) thì dừng ngay, không hỏi tài khoản.
 

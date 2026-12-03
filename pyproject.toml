@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tactmon"
-version = "0.5.0"
+version = "0.5.1"
 description = "Tact time monitor for production stations (Raspberry Pi)"
 requires-python = ">=3.11"
 dependencies = [
