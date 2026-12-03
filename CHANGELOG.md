@@ -1,5 +1,10 @@
 # Changelog
 
+## Chưa phát hành - Pi hiện trường tự kéo mã từ GitHub
+
+- **Cài Pi không cần PC:** `deploy/pi/bootstrap_pi.sh` chạy trên Pi có Internet: tạo khóa SSH của Pi, chờ thêm khóa vào repo dưới dạng Deploy key chỉ đọc, tải mã vào `~/TAKT_CONTROL` (lần đầu `git clone`, sau đó `git pull --ff-only`), rồi chạy `takt.sh deploy`. Chạy lại để cập nhật; cấu hình và dữ liệu không bị đụng. Từ chối thư mục đã có nhưng không phải bản git.
+- Hướng dẫn mới trong `docs/DEPLOY_PI.md`.
+
 ## v0.4.1 (2026-12-02) - sửa kiểm tra kết nối khi triển khai hiện trường
 
 - **Triển khai hiện trường không còn báo "chưa có khóa" khi Pi chỉ tạm mất mạng:** `deploy_to_pi.bat` (và `deploy_field.bat`) kiểm tra kết nối tối đa 3 lần, mỗi lần chờ 15 giây. Chỉ cài khóa SSH khi Pi báo `Permission denied`; lỗi mạng thì in lỗi của ssh và dừng, không chép gì.
