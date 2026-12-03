@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành - Pi hiện trường tự kéo mã từ GitHub
+## v0.5.0 (2026-12-03) - Pi hiện trường tự kéo mã từ GitHub
 
 - **Cài Pi không cần PC:** `deploy/pi/bootstrap_pi.sh` chạy trên Pi có Internet: tạo khóa SSH của Pi, chờ thêm khóa vào repo dưới dạng Deploy key chỉ đọc, tải mã vào `~/TAKT_CONTROL` (lần đầu `git clone`, sau đó `git pull --ff-only`), rồi chạy `takt.sh deploy`. Chạy lại để cập nhật; cấu hình và dữ liệu không bị đụng. Từ chối thư mục đã có nhưng không phải bản git.
 - Hướng dẫn mới trong `docs/DEPLOY_PI.md`.
