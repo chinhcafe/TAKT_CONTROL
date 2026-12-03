@@ -4,13 +4,13 @@ Mục tiêu: Raspberry Pi OS **Bookworm 64-bit**; backend tự chạy khi bật 
 
 ## Triển khai hiện trường (cách khuyên dùng)
 
-### Pi tự kéo mã từ GitHub (có Internet, không cần PC)
+### Pi tự kéo mã từ GitHub và cài (có Internet, không cần PC)
 
-Repo là riêng tư, nên Pi dùng **Deploy key chỉ đọc** của riêng repo này:
+Một lệnh trên Pi (repo công khai, không cần tài khoản hay khóa):
 
-1. Chép `deploy/pi/bootstrap_pi.sh` vào Pi (USB), rồi trên Pi: `bash bootstrap_pi.sh`.
-2. Script tạo khóa SSH của Pi và in khóa công khai. Trên GitHub: TAKT_CONTROL → Settings → Deploy keys → Add deploy key, dán khóa, **không** tích "Allow write access", lưu. Quay lại Pi, nhấn Enter.
-3. Script tải mã vào `~/TAKT_CONTROL` rồi chạy `takt.sh deploy` (cài gói, cấu hình, dịch vụ, cửa sổ, kiểm tra). Thêm `max` hoặc `kiosk` sau lệnh nếu cần.
+    bash <(curl -fsSL https://raw.githubusercontent.com/chinhcafe/TAKT_CONTROL/main/deploy/pi/bootstrap_pi.sh)
+
+Script cài git nếu thiếu, tải mã vào `~/TAKT_CONTROL` rồi chạy `takt.sh deploy` (cài gói, cấu hình, dịch vụ, cửa sổ, kiểm tra). Thêm `max` hoặc `kiosk` sau lệnh nếu cần.
 
 Cập nhật sau này: `bash ~/TAKT_CONTROL/deploy/pi/bootstrap_pi.sh` (git pull rồi cài lại; cấu hình và dữ liệu giữ nguyên). Đang có ca thì `deploy` từ chối, như mục dưới.
 
