@@ -25,6 +25,7 @@ deploy\windows\build_exe.bat                     # dist\TACK_CONTROL\TACK_CONTRO
 deploy\windows\deploy_to_pi.bat setup | test | verify all | verify line | verify ui   # real Raspberry Pi over SSH (target in deploy/windows/pi_target.ini, not committed)
 deploy\windows\deploy_to_pi.bat deploy [ADDR] | check | reboot   # field install: config/config.yaml, start at boot, station window (takt.sh deploy; double-click deploy_field.bat)
 bash deploy/pi/bootstrap_pi.sh                   # on the Pi, with Internet: clone/pull the public repo over HTTPS, then takt.sh deploy
+tools\pack_pi.bat pack [FILE.xlsx] [--force] | check | list   # offline Pi package dist\TACK_CONTROL-pi-v*.tar.gz: code + line file + aarch64 wheels + cai_dat.sh
 deploy\windows\deploy_to_pi.bat line-import FILE.xlsx [STATION] | line-export   # line configuration file into / out of the Pi
 .venv\Scripts\python -m tactmon.linefile template|check|guide|import|export FILE.xlsx   # the same from source
 ```

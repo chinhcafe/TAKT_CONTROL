@@ -14,6 +14,17 @@ Script cài git nếu thiếu, tải mã vào `~/TAKT_CONTROL` rồi chạy `tak
 
 Cập nhật sau này: `bash ~/TAKT_CONTROL/deploy/pi/bootstrap_pi.sh` (git pull rồi cài lại; cấu hình và dữ liệu giữ nguyên). Đang có ca thì `deploy` từ chối, như mục dưới.
 
+### Gói nén mang sang Pi (không cần Internet, không cần mạng tới PC)
+
+Trên PC: nhấp đúp `tools\pack_pi.bat`, chọn 1 (hoặc `tools\pack_pi.bat pack [line_configs\TEN.xlsx] [--force]`). Kết quả: `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (tự chọn khi chỉ có một file, bỏ qua `*.backup.xlsx`; được kiểm tra trước), thư viện Python cho Pi (`wheels/`, aarch64 Python 3.11, đúng phiên bản trong `.venv` của PC), `cai_dat.sh` và `HUONG_DAN.txt`. Gói đã có thì không ghi đè: `--force` chuyển bản cũ vào `dist\OLD\`. `pack_pi.bat check` giải nén thử, kiểm tra quyền chạy/LF, file cấu hình chuyền, và cài/build offline từ `wheels/`. Mẫu hai file chỉ có trong gói: `tools/pi_package/`.
+
+Trên Pi:
+
+    cd ~ && tar -xzf TACK_CONTROL-pi-v<VERSION>.tar.gz
+    bash ~/TAKT_CONTROL/cai_dat.sh FA1          # mã trạm; bỏ trống = chọn trên màn hình Pi; thêm max|kiosk nếu cần
+
+`cai_dat.sh` chạy `takt.sh deploy` với thư viện từ `wheels/` (Python khác 3.11 thì tải từ Internet), rồi `takt.sh line-import`. Gói apt thiếu vẫn cần Internet. Gói chứa tên công nhân: không chia sẻ ra ngoài.
+
 Chuẩn bị Pi: Raspberry Pi OS Bookworm có desktop, **tự đăng nhập desktop** bật, SSH bật, có Internet ở lần cài đầu (apt, pip).
 
 Trên PC: nhấp đúp `deploy\windows\deploy_field.bat`, nhập địa chỉ Pi (lần đầu nhập mật khẩu Pi một lần để cài khóa SSH), rồi trả lời `y` khi được hỏi khởi động lại để kiểm chứng. Hoặc gõ lệnh:

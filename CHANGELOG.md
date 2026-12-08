@@ -1,5 +1,10 @@
 # Changelog
 
+## Chưa phát hành - gói nén cài Pi không cần Internet
+
+- **`tools\pack_pi.bat`** (nhấp đúp: menu 1 đóng gói, 2 kiểm tra, 3 danh sách; hoặc `pack [FILE.xlsx] [--force]`, `check [GÓI]`, `list`): tạo `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (được kiểm tra trước; bỏ qua `*.backup.xlsx`), thư viện Python cho Pi (`wheels/`, aarch64 Python 3.11, ghim đúng phiên bản trong `.venv` của PC), `cai_dat.sh` và `HUONG_DAN.txt`. Không ghi đè gói đã có (`--force` chuyển bản cũ vào `dist\OLD\`); ghi vào `.part` rồi mới đổi tên. `check` giải nén thử, kiểm tra quyền chạy và LF của script, file cấu hình chuyền, cài và build offline từ `wheels/`.
+- Trên Pi: `tar -xzf` rồi `bash ~/TAKT_CONTROL/cai_dat.sh [MÃ_TRẠM] [max|kiosk]`: chạy `takt.sh deploy` với thư viện từ `wheels/`, rồi `takt.sh line-import`. Hướng dẫn trong `docs/DEPLOY_PI.md`.
+
 ## v0.5.1 (2026-12-03) - Pi cài bằng một lệnh, repo công khai
 
 - `deploy/pi/bootstrap_pi.sh` dùng HTTPS, không còn khóa SSH hay Deploy key: `bash <(curl -fsSL https://raw.githubusercontent.com/chinhcafe/TAKT_CONTROL/main/deploy/pi/bootstrap_pi.sh)`. Repo bị từ chối (chưa công khai) thì dừng ngay, không hỏi tài khoản.

@@ -1,0 +1,31 @@
+TACK_CONTROL - GÓI TRIỂN KHAI RASPBERRY PI (v@VERSION@)
+=========================================================
+
+Trong gói:
+  src/, config/, deploy/pi/, tests/, docs/   mã chương trình và công cụ trên Pi
+  @LINEFILE@
+      @STATIONS@
+  wheels/                                    thư viện Python cho Pi (aarch64, Python 3.11) - cài không cần Internet
+  cai_dat.sh                                 cài + nạp cấu hình chuyền bằng một lệnh
+
+Yêu cầu: Raspberry Pi OS Bookworm 64-bit (bản desktop), người dùng thường có quyền sudo.
+Gói apt (python3-venv, python3-lgpio, python3-evdev, python3-gpiozero, grim) thường có sẵn;
+thiếu gói nào thì lần cài đầu cần Internet cho apt.
+
+CÁCH CÀI
+1. Chép file @ARCHIVE@ vào thư mục nhà của Pi (USB hoặc scp).
+2. Mở Terminal trên Pi:
+     cd ~
+     tar -xzf @ARCHIVE@          (tạo ~/TAKT_CONTROL)
+     bash ~/TAKT_CONTROL/cai_dat.sh FA1                    (thay FA1 bằng mã trạm của Pi này)
+   Không ghi mã trạm: chọn trạm sau trên màn hình Pi (Cài đặt > Công nhân).
+   Thêm kiosk hoặc max sau mã trạm để đổi kiểu cửa sổ (mặc định window).
+3. Khi hỏi "Áp dụng? (y/N)" gõ y rồi Enter.
+4. Kiểm tra:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh check
+
+LƯU Ý
+- Đang có ca thì việc cài bị từ chối: kết thúc ca trước.
+- Giải nén đè lên ~/TAKT_CONTROL cũ được: config/config.yaml và data/ (dữ liệu ca) giữ nguyên.
+- File cấu hình chuyền chứa tên công nhân: không chia sẻ gói này ra ngoài.
+  Nạp xong có thể xóa:  rm ~/TAKT_CONTROL/line_configs/*.xlsx  (cấu hình đã lưu trong Pi).
+- Nạp lại file khác sau này:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh line-import FILE.xlsx [MÃ_TRẠM]
