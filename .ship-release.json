@@ -1,7 +1,9 @@
 {
-  "mirror": "D:\PROJECTS_2\TACK_CONTROL",
   "channel": "stable",
-  "test_cmd": "D:\PROJECTS_2\TACK_CONTROL\.venv\Scripts\python.exe -m pytest tests -q",
+  "test_cmd": "D:\\PROJECTS\\TAKT_CONTROL\\.venv\\Scripts\\python.exe -m pytest tests -q -p no:cacheprovider",
+  "version_file": "VERSION",
+  "build_cmd": "tools\\pack_pi.bat pack",
+  "build_output": "dist\\TACK_CONTROL-pi-v*.tar.gz",
   "skip_rel": ["config/config.yaml", "graphify-out", "history", "data"],
   "skip_patterns": [],
   "skip_dirs": []

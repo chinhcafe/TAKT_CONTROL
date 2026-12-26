@@ -1,5 +1,14 @@
 # Changelog
 
+## Chưa phát hành - gói nén kèm Python riêng, Ubuntu 22.04, cài không cần mật khẩu admin
+
+- **Gói nén kèm Python 3.11** (`tools\pack_pi.bat`): `runtime/` là CPython 3.11.18 aarch64 của python-build-standalone (ghim URL + SHA-256, đối chiếu `SHA256SUMS` của bản phát hành; tải một lần vào `build\pi_runtime\`), thư viện cài sẵn vào `runtime/` trên PC (`pip --target`, đúng phiên bản trong `.venv`, thêm gpiozero 2 và lgpio), `tactmon.pth` trỏ tới `src/`. Gói ~37 MB, không còn `wheels/`. `check` kiểm tra Python và mọi `.so` là aarch64/cp311, `tactmon.pth` trỏ đúng `src/`.
+- Trên Pi: có `runtime/` thì `takt.sh` dùng `runtime/bin/python3`; bước cài chỉ kiểm tra, không tạo `.venv`, không pip, không apt, không cần Internet, không hỏi mật khẩu. Chạy được trên Pi OS Bookworm và Ubuntu 22.04 (aarch64) bất kể Python của máy. `cai_dat.sh` dừng sớm nếu máy không phải aarch64 hoặc gói thiếu `runtime/`.
+- Cài từ git: mã chạy trên Python 3.10 (`requires-python >=3.10`; `core.clock.parse_iso` chấp nhận hậu tố `Z` mà `fromisoformat` của 3.10 không đọc được; `test_version` không dùng `tomllib`). `takt.sh install` kiểm tra theo chức năng thay cho tên gói apt; thiếu `python3-venv` thì tạo `.venv --without-pip` rồi cài pip; gpiozero 2 + lgpio vào `.venv` khi hệ thống không có; apt và linger chỉ qua `sudo -n`, không được thì in lệnh cho admin rồi đi tiếp.
+- Ubuntu 22.04: Chromium snap dùng hồ sơ trong `~/snap/chromium/common/takt-chromium`; `check` nhận tự đăng nhập GDM (`/etc/gdm3/custom.conf`). Hướng dẫn cài và chạy lần đầu: `docs/DEPLOY_PI.md` mục Ubuntu 22.04, `HUONG_DAN.txt` trong gói.
+- 252 test đạt trên Python 3.12 (PC) và 3.10. **Chưa chạy trên Pi thật** (cả Pi OS lẫn Ubuntu) với gói có `runtime/`.
+- Sửa lệch phiên bản: `pyproject.toml` và `tactmon.__version__` còn 0.5.1 ở v0.6.0.
+
 ## v0.6.0 (2026-12-08) - gói nén cài Pi không cần Internet
 
 - **`tools\pack_pi.bat`** (nhấp đúp: menu 1 đóng gói, 2 kiểm tra, 3 danh sách; hoặc `pack [FILE.xlsx] [--force]`, `check [GÓI]`, `list`): tạo `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (được kiểm tra trước; bỏ qua `*.backup.xlsx`), thư viện Python cho Pi (`wheels/`, aarch64 Python 3.11, ghim đúng phiên bản trong `.venv` của PC), `cai_dat.sh` và `HUONG_DAN.txt`. Không ghi đè gói đã có (`--force` chuyển bản cũ vào `dist\OLD\`); ghi vào `.part` rồi mới đổi tên. `check` giải nén thử, kiểm tra quyền chạy và LF của script, file cấu hình chuyền, cài và build offline từ `wheels/`.

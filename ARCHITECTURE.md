@@ -43,7 +43,7 @@ Phụ thuộc một chiều: `core` ← `storage`, `signals` ← `service` ← `
 
 | Hạng mục | Quyết định | Lý do |
 |---|---|---|
-| Backend | Python 3.11, FastAPI + uvicorn, WebSocket đẩy snapshot (≤ 10 msg/s) | Theo đề xuất. `StationController` đồng bộ, mỗi thao tác vài ms |
+| Backend | Python 3.10+ (gói nén cho Pi kèm Python 3.11 riêng), FastAPI + uvicorn, WebSocket đẩy snapshot (≤ 10 msg/s) | Theo đề xuất. `StationController` đồng bộ, mỗi thao tác vài ms |
 | DB | `sqlite3` stdlib, WAL, `synchronous=NORMAL`, migration tiến | Không thêm dependency; ít sync xuống thẻ SD |
 | Frontend | HTML/CSS/JS thuần, đồ thị canvas tự vẽ, **không CDN**, không bundler | Chạy offline; 1000 điểm vẫn nhẹ |
 | Mật khẩu | `hashlib.scrypt` + token phiên phía backend | Không cần argon2; có sẵn trên Python của Pi |

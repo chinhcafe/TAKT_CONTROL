@@ -1,6 +1,6 @@
 # Triển khai lên Raspberry Pi 400
 
-Mục tiêu: Raspberry Pi OS **Bookworm 64-bit**; backend tự chạy khi bật nguồn (systemd), cửa sổ giao diện tự mở khi đăng nhập màn hình.
+Mục tiêu: Raspberry Pi OS **Bookworm 64-bit** hoặc **Ubuntu 22.04 64-bit** (Pi 400, aarch64); backend tự chạy khi bật nguồn (systemd), cửa sổ giao diện tự mở khi đăng nhập màn hình. Ubuntu 22.04: xem mục [Ubuntu 22.04 trên Pi 400](#ubuntu-2204-trên-pi-400-cài-và-chạy-lần-đầu).
 
 ## Triển khai hiện trường (cách khuyên dùng)
 
@@ -16,14 +16,16 @@ Cập nhật sau này: `bash ~/TAKT_CONTROL/deploy/pi/bootstrap_pi.sh` (git pull
 
 ### Gói nén mang sang Pi (không cần Internet, không cần mạng tới PC)
 
-Trên PC: nhấp đúp `tools\pack_pi.bat`, chọn 1 (hoặc `tools\pack_pi.bat pack [line_configs\TEN.xlsx] [--force]`). Kết quả: `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (tự chọn khi chỉ có một file, bỏ qua `*.backup.xlsx`; được kiểm tra trước), thư viện Python cho Pi (`wheels/`, aarch64 Python 3.11, đúng phiên bản trong `.venv` của PC), `cai_dat.sh` và `HUONG_DAN.txt`. Gói đã có thì không ghi đè: `--force` chuyển bản cũ vào `dist\OLD\`. `pack_pi.bat check` giải nén thử, kiểm tra quyền chạy/LF, file cấu hình chuyền, và cài/build offline từ `wheels/`. Mẫu hai file chỉ có trong gói: `tools/pi_package/`.
+Trên PC: nhấp đúp `tools\pack_pi.bat`, chọn 1 (hoặc `tools\pack_pi.bat pack [line_configs\TEN.xlsx] [--force]`). Kết quả: `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` (~37 MB) gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (tự chọn khi chỉ có một file, bỏ qua `*.backup.xlsx`; được kiểm tra trước), **Python riêng** `runtime/` (CPython 3.11 aarch64 của python-build-standalone, ghim URL và SHA-256 trong `tools/pack_pi.py`) với thư viện đã cài sẵn (đúng phiên bản trong `.venv` của PC, thêm gpiozero 2 và lgpio; `tactmon.pth` trỏ tới `src/`), `cai_dat.sh` và `HUONG_DAN.txt`. Python tải một lần vào `build\pi_runtime\` (cần Internet ở PC lần đầu). Gói đã có thì không ghi đè: `--force` chuyển bản cũ vào `dist\OLD\`. `pack_pi.bat check` giải nén thử, kiểm tra quyền chạy/LF, file cấu hình chuyền, Python và các `.so` đúng aarch64/cp311, `tactmon.pth` trỏ đúng `src/`. Mẫu hai file chỉ có trong gói: `tools/pi_package/`.
 
 Trên Pi:
 
     cd ~ && tar -xzf TACK_CONTROL-pi-v<VERSION>.tar.gz
     bash ~/TAKT_CONTROL/cai_dat.sh FA1          # mã trạm; bỏ trống = chọn trên màn hình Pi; thêm max|kiosk nếu cần
 
-`cai_dat.sh` chạy `takt.sh deploy` với thư viện từ `wheels/` (Python khác 3.11 thì tải từ Internet), rồi `takt.sh line-import`. Gói apt thiếu vẫn cần Internet. Gói chứa tên công nhân: không chia sẻ ra ngoài.
+`cai_dat.sh` chạy `takt.sh deploy` rồi `takt.sh line-import`. Có `runtime/` thì `takt.sh` dùng `runtime/bin/python3` thay cho `.venv`: bước cài chỉ kiểm tra Python kèm gói chạy được và đủ thư viện, **không tạo `.venv`, không chạy pip, không apt, không cần Internet, không hỏi mật khẩu sudo**, không phụ thuộc Python của hệ điều hành (chạy được cả Pi OS Bookworm lẫn Ubuntu 22.04; cần glibc >= 2.17, aarch64). Không có trong gói: evdev (nguồn nút USB; GPIO vẫn chạy) và grim (chụp màn hình). Việc vẫn cần admin một lần: quyền đọc `/dev/gpiochip*` (nhóm người dùng), linger, tự đăng nhập desktop. `.venv` của lần cài cũ không còn dùng, có thể xóa. Gói chứa tên công nhân: không chia sẻ ra ngoài.
+
+Cài từ git (`bootstrap_pi.sh`, `deploy_to_pi.bat`) vẫn tạo `.venv` từ `python3` của máy (3.10 trở lên): thiếu `python3-venv` thì tạo `--without-pip` rồi cài pip; gpiozero 2 + lgpio cài vào `.venv` khi hệ thống không có; gói apt tùy chọn chỉ cài bằng `sudo -n`, không được thì in lệnh cho admin rồi đi tiếp.
 
 Chuẩn bị Pi: Raspberry Pi OS Bookworm có desktop, **tự đăng nhập desktop** bật, SSH bật, có Internet ở lần cài đầu (apt, pip).
 
@@ -41,7 +43,7 @@ Không có PC: trên Pi chạy `bash deploy/pi/takt.sh deploy` (menu: `d`).
 
 | Phần | Kết quả |
 |---|---|
-| Môi trường | gói apt còn thiếu, `.venv`, cài ứng dụng (cập nhật khi không có mạng vẫn được nếu thư viện đã có) |
+| Môi trường | gói nén: chỉ kiểm tra `runtime/` (Python kèm gói); cài từ git: gói apt còn thiếu (chỉ khi sudo không cần mật khẩu), `.venv`, cài ứng dụng (cập nhật khi không có mạng vẫn được nếu thư viện đã có) |
 | Cấu hình | tạo `config/config.yaml` từ `deploy/pi/config.field.yaml` **chỉ khi chưa có**: GPIO 26 và 19, 2 vị trí, `station_id` lấy từ số seri máy, dữ liệu `data/tactmon.db` |
 | Chương trình đếm | dịch vụ `takt-control` (systemd của user, có linger): chạy ngay khi bật Pi, không cần đăng nhập, chết thì chạy lại |
 | Màn hình | tự mở cửa sổ khi vào desktop (`window` 820x560, `max`, `kiosk`); biểu tượng TACK_CONTROL để mở lại. Sau khi bật máy, cửa sổ cần thêm vài chục giây để hiện |
@@ -56,6 +58,51 @@ Việc làm một lần trên màn hình trạm sau khi cài: đổi mật khẩ
 Khi dịch vụ hiện trường đang chạy, `verify gpio|ui|all` và các lệnh demo (`--dev`) bị từ chối. Chạy `takt.sh stop` trước (khi không có ca), xong thì `takt.sh start`.
 
 Các mục 1 đến 3 bên dưới (`install_pi.sh`, `/opt/tactmon`) là cách cài cũ cho máy chuyên dụng; **chưa được thử trên Pi thật**. Không dùng chung với `deploy`. Với cách khuyên dùng, đường dẫn là `~/TAKT_CONTROL` và cổng 8100.
+
+## Ubuntu 22.04 trên Pi 400: cài và chạy lần đầu
+
+Dùng gói nén (mục trên): gói kèm Python 3.11 nên Python 3.10 của Ubuntu không ảnh hưởng, và người vận hành không cần mật khẩu admin để cài. Trạng thái: gói đã kiểm tra trên PC (`pack_pi.bat check`: Python và thư viện đúng aarch64/cp311); **chưa chạy trên Pi Ubuntu thật**. Lần đầu ở hiện trường, làm đủ các bước dưới và ghi kết quả vào [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
+
+**A. Admin làm một lần** (cần mật khẩu admin; bỏ qua mục đã có):
+
+```bash
+uname -m                                   # phải là aarch64 (Ubuntu 64-bit). armv7l = bản 32-bit: gói không chạy
+ls -l /dev/gpiochip0                       # xem nhóm sở hữu (vd root:dialout hoặc root:gpio)
+sudo usermod -aG dialout,gpio <user>       # chỉ các nhóm có thật ở dòng trên; thêm input nếu dùng nút USB
+sudo loginctl enable-linger <user>         # chương trình đếm chạy khi bật máy, chưa cần đăng nhập
+sudo snap install chromium                 # nếu chưa có Chromium (cửa sổ trạm)
+```
+
+Bật tự đăng nhập: Settings > Users > Unlock > Automatic Login (hoặc `AutomaticLoginEnable=true` và `AutomaticLogin=<user>` trong `/etc/gdm3/custom.conf`). Đổi nhóm xong phải đăng xuất rồi đăng nhập lại. Không có admin: vẫn cài và chạy được, nhưng GPIO báo không có quyền, dịch vụ chỉ chạy sau khi đăng nhập, và `check` báo LỖI ở các dòng tương ứng.
+
+**B. Người dùng thường cài** (không sudo):
+
+```bash
+cd ~ && tar -xzf TACK_CONTROL-pi-v<VERSION>.tar.gz          # tạo ~/TAKT_CONTROL
+bash ~/TAKT_CONTROL/cai_dat.sh FA1                           # mã trạm; bỏ trống = chọn trên màn hình; thêm max|kiosk
+```
+
+Kết quả mong đợi: dòng `Python kèm gói: Python 3.11.18`, mục `Python kèm gói (runtime/)` không có `Lỗi:`, rồi cấu hình, dịch vụ, cửa sổ, và bảng kiểm tra. `evdev không có trong gói` và `Không có grim` là thông báo, không phải lỗi.
+
+**C. Chạy lần đầu và kiểm tra:**
+
+```bash
+bash ~/TAKT_CONTROL/deploy/pi/takt.sh check        # bảng OK/LỖI; SẴN SÀNG khi không còn lỗi
+bash ~/TAKT_CONTROL/deploy/pi/takt.sh status       # python: Python 3.11.18; fastapi, gpiozero, lgpio: có
+bash ~/TAKT_CONTROL/deploy/pi/takt.sh verify env   # phiên bản, thư viện, cổng
+```
+
+Rồi trên màn hình trạm: đổi mật khẩu admin (mặc định `admin`), chọn trạm nếu chưa ghi mã, thử công tắc ở Cài đặt > Tín hiệu > Kiểm tra phần cứng. Cuối cùng khởi động lại máy để thấy dịch vụ và cửa sổ tự chạy.
+
+**Khác Pi OS, cần để ý ở lần chạy đầu:**
+
+| Việc | Ubuntu 22.04 |
+|---|---|
+| Chromium | bản snap: hồ sơ cửa sổ đặt trong `~/snap/chromium/common/takt-chromium` (snap không ghi được thư mục ẩn trong `$HOME`) |
+| Tự đăng nhập | GDM, không phải lightdm/raspi-config; `check` đọc `/etc/gdm3/custom.conf` |
+| Desktop | GNOME (Wayland hoặc Xorg): ghim cửa sổ lên trên (mục 3) và `grim` (chỉ chạy trên desktop họ wlroots) chưa thử trên GNOME |
+| GPIO | qua `/dev/gpiochip*` bằng lgpio trong gói; nhóm sở hữu khác Pi OS, xem `ls -l` |
+| Nút USB (evdev) | không có trong gói; cần build trên aarch64, chưa làm |
 
 ## Cấu hình một dây chuyền mới bằng file Excel
 

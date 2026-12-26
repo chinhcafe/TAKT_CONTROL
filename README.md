@@ -55,6 +55,7 @@ deploy\windows\deploy_to_pi.bat verify line          :: chỉ phần dây chuy�
 deploy\windows\deploy_to_pi.bat get VERSION          :: lấy file từ Pi về history\pi_get\
 deploy\windows\deploy_to_pi.bat deploy pi@<địa-chỉ>  :: HIỆN TRƯỜNG: cài + tự chạy khi bật Pi (hoặc nhấp đúp deploy_field.bat)
 ```
+Không có Internet hoặc không có mật khẩu admin (cả Ubuntu 22.04 trên Pi 400): `tools\pack_pi.bat pack` tạo gói nén kèm Python 3.11 riêng cho Pi; trên Pi chỉ cần `tar -xzf` rồi `bash ~/TAKT_CONTROL/cai_dat.sh`. Hướng dẫn: [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md) (mục gói nén và mục Ubuntu 22.04).
 Trên chính Pi, mọi việc hằng ngày là một lệnh: `bash deploy/pi/takt.sh` (menu) hoặc `deploy/pi/takt.sh help`. `pi_setup.sh`, `pi_test.sh`, `pi_run.sh` trong `deploy/pi/` là các lối tắt của `takt.sh`.
 Triển khai thật (systemd, tự chạy): [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md). Kết quả đã kiểm thử trên Pi 400 thật: [docs/PI_TEST_REPORT.md](docs/PI_TEST_REPORT.md).
 

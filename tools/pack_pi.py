@@ -8,8 +8,10 @@ Chạy không tương tác:
 
 Gói giải nén ra ~/TAKT_CONTROL trên Pi; cài bằng: bash ~/TAKT_CONTROL/cai_dat.sh [MÃ_TRẠM]
 (tools/pi_package/: cai_dat.sh và HUONG_DAN.txt chỉ nằm trong gói).
-Thư viện Python (wheels/) là bản aarch64 cho Python 3.11 (Pi OS Bookworm), ghim đúng phiên bản trong .venv của PC
-(các phiên bản đã chạy test), nên Pi cài được mà không cần Internet.
+Gói kèm Python riêng (runtime/: CPython 3.11 aarch64 của python-build-standalone, không phụ thuộc Python của hệ
+điều hành) và thư viện đã cài sẵn vào runtime/ (ghim đúng phiên bản trong .venv của PC, các phiên bản đã chạy test;
+thêm gpiozero, lgpio). Trên Pi không tạo .venv, không chạy pip, không cần Internet, không cần root: chạy được trên
+Pi OS Bookworm lẫn Ubuntu 22.04 (glibc >= 2.17), bất kể bản Python của máy.
 File cấu hình chuyền chứa tên công nhân: gói nằm trong dist\ (không commit), nhật ký chỉ ghi tên file.
 """
 
@@ -24,6 +26,8 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
@@ -37,10 +41,25 @@ PREFIX = "TACK_CONTROL-pi-v"
 # runtime + test libraries of pyproject [web,dev] (gpiozero/lgpio/evdev come from apt on the Pi)
 PI_LIBS = ["PyYAML", "openpyxl", "et_xmlfile", "fastapi", "starlette", "pydantic", "pydantic_core", "anyio",
            "uvicorn", "h11", "click", "websockets", "pytest", "httpx", "tzdata"]
-BUILD_LIBS = ["setuptools>=68", "wheel"]  # editable install of the project builds offline from these
+# not pinned (not installed on the PC): the bundled Python has no apt packages, so GPIO comes from PyPI
+PI_EXTRA = ["gpiozero>=2.0,<3", "lgpio>=0.2"]
 PI_PYTHON = "3.11"
-PI_PLATFORMS = ["manylinux_2_36_aarch64", "manylinux_2_28_aarch64", "manylinux_2_17_aarch64",
+# wheel platforms the oldest target accepts (Ubuntu 22.04 glibc 2.35; Pi OS Bookworm has 2.36)
+PI_PLATFORMS = ["manylinux_2_35_aarch64", "manylinux_2_34_aarch64", "manylinux_2_28_aarch64", "manylinux_2_17_aarch64",
                 "manylinux2014_aarch64", "linux_aarch64", "any"]
+# The bundled interpreter: python-build-standalone, pinned by URL and SHA-256 (checked against the release's SHA256SUMS).
+# To move to a newer build, change both lines and run  pack_pi.bat pack  (the download is checked against the hash).
+RUNTIME_URL = ("https://github.com/astral-sh/python-build-standalone/releases/download/20261215/"
+               "cpython-3.11.18%2B20261215-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz")
+RUNTIME_SHA256 = "d7724ebe89a9e37ebd1e973f618c691dc434dd588994b41847215689a2e3bba0"
+RUNTIME_DIR = "runtime"  # takt.sh uses runtime/bin/python3 when it exists, instead of .venv
+RUNTIME_SITE = f"{RUNTIME_DIR}/lib/python{PI_PYTHON}/site-packages"
+# a .pth line is relative to site-packages: runtime/lib/python3.11/site-packages -> src (like pip install -e)
+RUNTIME_PTH = ("tactmon.pth", "../../../../src\n")
+# what inspect_package expects to find in runtime site-packages (folder or module file name)
+RUNTIME_MODULES = ("fastapi", "starlette", "uvicorn", "websockets", "pydantic", "pydantic_core", "yaml", "openpyxl",
+                   "gpiozero", "lgpio", "pytest", "httpx", "tzdata")
+ELF_AARCH64 = 183  # e_machine of an aarch64 ELF file
 INTERACTIVE = False
 
 
@@ -106,10 +125,51 @@ def download_wheels(dest: Path) -> list[Path]:
         shutil.rmtree(dest)  # a cache only: old versions must not ride along
     dest.mkdir(parents=True)
     cmd = [sys.executable, "-m", "pip", "download", "-q", "-d", str(dest), *pip_platform_args(),
-           *pinned_requirements(PI_LIBS), *BUILD_LIBS]
+           *pinned_requirements(PI_LIBS), *PI_EXTRA]
     if subprocess.run(cmd).returncode != 0:
         raise SystemExit("Tải thư viện cho Pi lỗi (máy này cần Internet). Chưa tạo gói.")
     return sorted(dest.glob("*.whl"))
+
+
+def install_libs(wheels: Path, dest: Path) -> Path:
+    """Install the downloaded aarch64 wheels into a folder that becomes runtime site-packages (pip --target)."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    cmd = [sys.executable, "-m", "pip", "install", "-q", "--no-index", "--find-links", str(wheels), "--no-compile",
+           "--no-warn-script-location", *pip_platform_args(), "--target", str(dest), *PI_LIBS, *PI_EXTRA]
+    if subprocess.run(cmd).returncode != 0:
+        raise SystemExit("Cài thư viện cho Pi vào runtime lỗi. Chưa tạo gói.")
+    shutil.rmtree(dest / "bin", ignore_errors=True)  # console-script launchers made for Windows: useless on the Pi
+    return dest
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def fetch_runtime(cache: Path, url: str = RUNTIME_URL, sha: str = RUNTIME_SHA256) -> Path:
+    """The pinned Python build, downloaded once into cache/ and checked against its SHA-256."""
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / urllib.parse.unquote(url.rsplit("/", 1)[1])
+    if path.is_file() and file_sha256(path) == sha:
+        return path
+    part = path.with_name(path.name + ".part")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as resp, part.open("wb") as fh:
+            shutil.copyfileobj(resp, fh, 1 << 20)
+    except OSError as exc:
+        part.unlink(missing_ok=True)
+        raise SystemExit(f"Tải Python cho Pi lỗi ({exc}). Máy này cần Internet. Chưa tạo gói.") from exc
+    got = file_sha256(part)
+    if got != sha:
+        part.unlink(missing_ok=True)
+        raise SystemExit(f"Python tải về sai SHA-256 ({got}), không dùng. Chưa tạo gói.")
+    os.replace(part, path)
+    return path
 
 
 def check_line_file(path: Path) -> tuple[bool, str, int]:
@@ -133,14 +193,51 @@ def _add(tar: tarfile.TarFile, arcname: str, data: bytes, mtime: float) -> None:
     tar.addfile(info, io.BytesIO(data))
 
 
+def _add_runtime(tar: tarfile.TarFile, runtime: Path) -> int:
+    """Copy python-build-standalone's python/ tree to runtime/, keeping modes and (relative) symlinks."""
+    count = 0
+    with tarfile.open(runtime, "r:gz") as src:
+        for member in src:
+            if member.name != "python" and not member.name.startswith("python/"):
+                continue
+            if (member.issym() or member.islnk()) and (member.linkname.startswith("/") or member.islnk()):
+                continue  # nothing like this in the build; never let a link point outside the package
+            info = tarfile.TarInfo(f"{TOP}/{RUNTIME_DIR}{member.name[len('python'):]}")
+            info.type, info.mode, info.mtime, info.linkname = member.type, member.mode, member.mtime, member.linkname
+            if member.isfile():
+                info.size = member.size
+                tar.addfile(info, src.extractfile(member))
+                count += 1
+            else:
+                tar.addfile(info)
+    return count
+
+
+def _add_site(tar: tarfile.TarFile, site: Path, mtime: float) -> int:
+    count = 0
+    for path in sorted(site.rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        data = path.read_bytes()
+        info = tarfile.TarInfo(f"{TOP}/{RUNTIME_SITE}/{path.relative_to(site).as_posix()}")
+        info.size, info.mtime, info.mode = len(data), mtime, 0o755 if path.suffix == ".so" else 0o644
+        tar.addfile(info, io.BytesIO(data))
+        count += 1
+    name, line = RUNTIME_PTH
+    info = tarfile.TarInfo(f"{TOP}/{RUNTIME_SITE}/{name}")
+    info.size, info.mtime, info.mode = len(line), mtime, 0o644
+    tar.addfile(info, io.BytesIO(line.encode()))
+    return count
+
+
 def readme_text(template: str, version: str, archive: str, line_file: Path | None, stations: str) -> str:
     line = f"line_configs/{line_file.name}" if line_file else "(không có file cấu hình chuyền)"
     return (template.replace("@VERSION@", version).replace("@ARCHIVE@", archive)
             .replace("@LINEFILE@", line).replace("@STATIONS@", stations))
 
 
-def build_package(project: Path, out: Path, line_file: Path | None, wheels: list[Path], stations: str = "",
-                  files_dir: Path = FILES) -> int:
+def build_package(project: Path, out: Path, line_file: Path | None, runtime: Path | None, site: Path | None,
+                  stations: str = "", files_dir: Path = FILES) -> int:
     """Write the package to out.part, then rename: a broken run never leaves a file under the real name."""
     names = code_files(project)
     now = time.time()
@@ -151,8 +248,10 @@ def build_package(project: Path, out: Path, line_file: Path | None, wheels: list
             _add(tar, name, (project / name).read_bytes(), now)
         if line_file:
             _add(tar, f"line_configs/{line_file.name}", line_file.read_bytes(), now)
-        for wheel in wheels:
-            _add(tar, f"wheels/{wheel.name}", wheel.read_bytes(), now)
+        if runtime:
+            _add_runtime(tar, runtime)
+        if site:
+            _add_site(tar, site, now)
         _add(tar, "cai_dat.sh", (files_dir / "cai_dat.sh").read_bytes(), now)
         template = (files_dir / "HUONG_DAN.txt").read_text(encoding="utf-8")
         text = readme_text(template, project_version(project), out.name, line_file, stations)
@@ -174,7 +273,9 @@ def inspect_package(path: Path) -> list[str]:
     """Problems found in a package (empty list = good). Reads the archive only."""
     problems: list[str] = []
     with tarfile.open(path, "r:gz") as tar:
-        members = {m.name: m for m in tar.getmembers() if m.isfile()}
+        everything = tar.getmembers()
+        members = {m.name: m for m in everything if m.isfile()}
+        names = {m.name for m in everything}
         for need in ("cai_dat.sh", "HUONG_DAN.txt", "pyproject.toml", "VERSION", "deploy/pi/takt.sh",
                      "src/tactmon/__init__.py"):
             if f"{TOP}/{need}" not in members:
@@ -185,18 +286,44 @@ def inspect_package(path: Path) -> list[str]:
         xlsx = [n for n in members if n.startswith(f"{TOP}/line_configs/") and n.endswith(".xlsx")]
         if len(xlsx) > 1:
             problems.append(f"line_configs/ có {len(xlsx)} file .xlsx (cai_dat.sh cần tối đa 1)")
-        wheels = [n.rsplit("/", 1)[1] for n in members if n.startswith(f"{TOP}/wheels/") and n.endswith(".whl")]
-        if not wheels:
-            problems.append("không có wheels/ (Pi sẽ cần Internet)")
-        elif not any(w.lower().startswith("setuptools-") for w in wheels):
-            problems.append("wheels/ thiếu setuptools (cài offline không build được dự án)")
+        problems += _runtime_problems(members, names)
+        runtime_prefix = f"{TOP}/{RUNTIME_DIR}/"
         for name, member in members.items():
-            if name.endswith(".sh"):
+            if name.endswith(".sh") and not name.startswith(runtime_prefix):
                 if member.mode & 0o111 == 0:
                     problems.append(f"{name}: không có quyền chạy")
                 if b"\r" in tar.extractfile(member).read():
                     problems.append(f"{name}: có CRLF")
     return problems
+
+
+def _runtime_problems(members: dict[str, tarfile.TarInfo], names: set[str]) -> list[str]:
+    py = f"{TOP}/{RUNTIME_DIR}/bin/python{PI_PYTHON}"
+    if py not in members:
+        return [f"thiếu {RUNTIME_DIR}/ (Python kèm gói)"]
+    problems = []
+    if members[py].mode & 0o111 == 0:
+        problems.append(f"{RUNTIME_DIR}/bin/python{PI_PYTHON}: không có quyền chạy")
+    if f"{TOP}/{RUNTIME_DIR}/bin/python3" not in names:
+        problems.append(f"thiếu {RUNTIME_DIR}/bin/python3")
+    site = f"{TOP}/{RUNTIME_SITE}/"
+    if f"{site}{RUNTIME_PTH[0]}" not in members:
+        problems.append(f"thiếu {RUNTIME_PTH[0]} (Python không thấy src/)")
+    for mod in RUNTIME_MODULES:
+        if not any(n.startswith((f"{site}{mod}/", f"{site}{mod}.py")) for n in members):
+            problems.append(f"runtime thiếu thư viện {mod}")
+    abi = f"cpython-{PI_PYTHON.replace('.', '')}-aarch64-linux-gnu"
+    wrong = [n.rsplit("/", 1)[1] for n in members
+             if n.startswith(site) and n.endswith(".so") and ".cpython-" in n and abi not in n]
+    if wrong:
+        problems.append(f"{len(wrong)} thư viện biên dịch không dành cho Python {PI_PYTHON} aarch64 (vd {wrong[0]})")
+    return problems
+
+
+def elf_machine(path: Path) -> int | None:
+    """e_machine of an ELF file (183 = aarch64), None when it is not ELF."""
+    head = path.read_bytes()[:20] if path.is_file() else b""
+    return int.from_bytes(head[18:20], "little") if head[:4] == b"\x7fELF" and len(head) == 20 else None
 
 
 def _extract(path: Path, dest: Path) -> Path:
@@ -209,25 +336,24 @@ def _extract(path: Path, dest: Path) -> Path:
 
 
 def deep_check(path: Path) -> list[str]:
-    """Unpack to a temp folder: the line file is valid, the libraries resolve and the project builds offline."""
+    """Unpack to a temp folder: the line file is valid, the bundled Python is aarch64 and finds src/."""
     problems: list[str] = []
     with tempfile.TemporaryDirectory(prefix="pack_pi_") as tmp:
         root = _extract(path, Path(tmp) / "x")
-        wheels = root / "wheels"
         for xlsx in sorted((root / "line_configs").glob("*.xlsx")):
             ok, summary, _ = check_line_file(xlsx)
             print(f"  {xlsx.name}: {summary}")
             if not ok:
                 problems.append(f"{xlsx.name} không hợp lệ")
-        offline = ["--no-index", "--find-links", str(wheels)]
-        resolve = [sys.executable, "-m", "pip", "install", "-q", "--dry-run", "--ignore-installed", *offline,
-                   *pip_platform_args(), "--target", str(Path(tmp) / "t"), *PI_LIBS]
-        if subprocess.run(resolve).returncode != 0:
-            problems.append("thư viện trong wheels/ không đủ để cài offline cho Pi")
-        build = [sys.executable, "-m", "pip", "wheel", "-q", "--no-deps", *offline, "-w", str(Path(tmp) / "w"),
-                 str(root)]
-        if subprocess.run(build).returncode != 0:
-            problems.append("không build được dự án offline từ wheels/ (thiếu setuptools?)")
+        if elf_machine(root / RUNTIME_DIR / "bin" / f"python{PI_PYTHON}") != ELF_AARCH64:
+            problems.append(f"{RUNTIME_DIR}/bin/python{PI_PYTHON} không phải chương trình aarch64")
+        site = root / RUNTIME_SITE
+        line = (site / RUNTIME_PTH[0]).read_text(encoding="utf-8").strip() if (site / RUNTIME_PTH[0]).is_file() else ""
+        if not line or not (site / line / "tactmon" / "__init__.py").resolve().is_file():
+            problems.append(f"{RUNTIME_PTH[0]} không trỏ tới src/tactmon")
+        for so in site.rglob("*.so"):
+            if elf_machine(so) != ELF_AARCH64:
+                problems.append(f"{so.name} không phải aarch64")
     return problems
 
 
@@ -334,10 +460,14 @@ def action_pack(args: list[str] | None = None) -> int:
     if git_dirty(PROJECT):
         print(f"CHÚ Ý: có thay đổi chưa commit, gói mang số v{project_version(PROJECT)} nhưng chứa cả thay đổi đó.")
 
-    print(f"Tải thư viện cho Pi (aarch64, Python {PI_PYTHON}) ...")
+    print(f"Python cho Pi (CPython {PI_PYTHON} aarch64, python-build-standalone) ...")
+    runtime = fetch_runtime(PROJECT / "build" / "pi_runtime")
+    print(f"  {runtime.name} (SHA-256 đúng)")
+    print(f"Tải thư viện cho Pi (aarch64, Python {PI_PYTHON}) và cài vào runtime ...")
     wheels = download_wheels(PROJECT / "build" / "pi_wheels")
+    site = install_libs(PROJECT / "build" / "pi_wheels", PROJECT / "build" / "pi_site")
     print(f"  {len(wheels)} gói thư viện")
-    count = build_package(PROJECT, out, line_file, wheels, stations)
+    count = build_package(PROJECT, out, line_file, runtime, site, stations)
     problems = inspect_package(out)
     print(f"\nĐã tạo: {out}\n  {_size(out)}, {count} file mã, SHA-256 {sha256(out)}")
     log(f"pack {out.name} line={line_file.name if line_file else '-'} wheels={len(wheels)} problems={len(problems)}")
@@ -345,13 +475,13 @@ def action_pack(args: list[str] | None = None) -> int:
         print(f"  LỖI: {problem}")
     if problems:
         return 1
-    print("Kiểm tra kỹ hơn (giải nén, build offline):  pack_pi.bat check")
+    print("Kiểm tra kỹ hơn (giải nén, Python aarch64, src/):  pack_pi.bat check")
     print("Gói chứa tên công nhân: không chia sẻ ra ngoài. Cách cài: HUONG_DAN.txt trong gói.")
     return 0
 
 
 def action_check(args: list[str] | None = None) -> int:
-    """Kiểm tra gói: cấu trúc, quyền chạy, cấu hình chuyền, cài offline."""
+    """Kiểm tra gói: cấu trúc, quyền chạy, cấu hình chuyền, Python kèm gói."""
     args = args or []
     if args:
         path = Path(args[0])

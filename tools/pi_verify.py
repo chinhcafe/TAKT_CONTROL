@@ -3,7 +3,7 @@
     .venv/bin/python tools/pi_verify.py [env|gpio|evdev|e2e|perf|line|all] [--pin 26] [--report DIR]
 
 Parts
-  env    versions, Python 3.11 check, libraries (gpiozero/lgpio/evdev), free port
+  env    versions, Python 3.10+ check, libraries (gpiozero/lgpio/evdev), free port
   gpio   REAL GPIO edge: GpioSource listens on a pin; `pinctrl` drives that pin low (no wiring needed),
          the falling edge must arrive through lgpio -> gpiozero -> GpioSource. The pin is restored afterwards.
   evdev  REAL kernel path: a virtual USB keyboard is created with uinput (needs root), EvdevSource grabs it by
@@ -68,7 +68,7 @@ def part_env(args) -> None:
     print("== env")
     model = Path("/proc/device-tree/model").read_text(errors="ignore").strip("\x00\n ") if is_pi() else platform.platform()  # portable: ok (is_pi() guards it)
     check("machine", True, f"{model}; python {platform.python_version()}; {platform.machine()}")
-    check("python >= 3.11", sys.version_info >= (3, 11), platform.python_version())
+    check("python >= 3.10", sys.version_info >= (3, 10), platform.python_version())
     for mod in ("fastapi", "uvicorn", "yaml", "pydantic", "sqlite3"):
         try:
             m = __import__(mod)

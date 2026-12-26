@@ -15,7 +15,10 @@ SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")
 cd "$(dirname "$SELF")/../.." || exit 1
 HERE="$(pwd)"
 PORT="${TAKT_PORT:-8100}"
-VENV_PY="$HERE/.venv/bin/python"
+# Offline package (tools\pack_pi.bat): its own Python 3.11 with the libraries in runtime/ (no .venv, no pip, no root).
+# Installed from git / deploy_to_pi.bat: .venv made from the system python3 (3.10+).
+RUNTIME_PY="$HERE/runtime/bin/python3"
+if [ -x "$RUNTIME_PY" ]; then VENV_PY="$RUNTIME_PY"; else VENV_PY="$HERE/.venv/bin/python"; fi
 if [ -x "$VENV_PY" ]; then PY="$VENV_PY"; else PY="$(command -v python3 || true)"; fi
 export PYTHONSAFEPATH=1
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -31,6 +34,8 @@ LOG="$RUN/takt.log"
 PID_FILE="$RUN/takt.pid"
 CHROME_LOG="$RUN/chromium.log"
 CHROME_PROFILE="$HOME/.cache/takt-chromium"
+# Ubuntu's Chromium is a snap: it may not write hidden folders in $HOME, its own folder under ~/snap is allowed
+case "$(command -v chromium 2>/dev/null)" in /snap/*) CHROME_PROFILE="$HOME/snap/chromium/common/takt-chromium" ;; esac
 MENU_ENTRY="$HOME/.local/share/applications/takt-control.desktop"
 UNIT="$HOME/.config/systemd/user/takt-control.service"
 AUTOSTART="$HOME/.config/autostart/takt-control.desktop"
@@ -63,20 +68,55 @@ usage()     { awk 'NR>1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$SELF
 mkrun()     { mkdir -p "$RUN" "$RUN/screens" "$RUN/pi_verify" "$HERE/data"; }
 
 # ── cài đặt ────────────────────────────────────────────────────────────────────────────────────────────────────────
+install_runtime() { # offline package: nothing to install, only check that the bundled Python runs here
+  head1 "Python kèm gói (runtime/)"
+  "$RUNTIME_PY" -c 'import sys; print(sys.version.split()[0])' >/dev/null 2>&1 \
+    || die "runtime/bin/python3 không chạy trên máy này (cần Linux 64-bit ARM, aarch64; máy này: $(uname -m))."
+  "$RUNTIME_PY" -c 'import tactmon, fastapi, uvicorn, websockets, yaml, openpyxl' \
+    || die "runtime/ thiếu thư viện (gói hỏng?). Giải nén lại gói rồi chạy lại."
+  "$RUNTIME_PY" -c 'import lgpio, gpiozero.pins.lgpio' 2>/dev/null || warn "runtime/ không nạp được gpiozero/lgpio: GPIO không dùng được."
+  "$RUNTIME_PY" -c 'import evdev' 2>/dev/null \
+    || say "evdev không có trong gói: nguồn tín hiệu nút USB không dùng được (GPIO vẫn chạy)."
+  have grim || say "Không có grim: chỉ mất chức năng chụp màn hình (verify ui, screenshot)."
+  have chromium || warn "Chưa có Chromium: cửa sổ trên màn hình Pi sẽ không mở (vẫn chạy được bằng trình duyệt)."
+  [ ! -d .venv ] || say ".venv của lần cài trước không còn dùng (có thể xóa:  rm -rf $HERE/.venv)."
+  PY="$RUNTIME_PY"
+  mkrun
+  head1 "Xong"
+  say "Python: $("$PY" --version 2>&1) (kèm gói, không phụ thuộc Python của hệ điều hành)"
+  say "Bước kế tiếp: bash deploy/pi/takt.sh status    rồi    bash deploy/pi/takt.sh verify env"
+}
+
 cmd_install() {
   not_root
+  if [ -x "$RUNTIME_PY" ]; then install_runtime; return; fi
   head1 "Gói hệ thống (apt)"
   have python3 || die "Không có python3. Cài bằng:  sudo apt install python3"
-  local p missing=()
-  for p in python3-venv python3-lgpio python3-evdev python3-gpiozero grim; do
-    dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")
-  done
-  if [ ${#missing[@]} -gt 0 ]; then
-    say "Thiếu: ${missing[*]} — đang cài bằng sudo"
-    sudo apt-get install -y "${missing[@]}" || die "apt-get lỗi. Kiểm tra mạng và quyền sudo của người dùng $USER."
-  else
-    say "Đủ gói apt."
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "Cần Python 3.10 trở lên (đang có $(python3 --version 2>&1))."
+  # Checked by what works, not by package name: whatever is already there (or comes from wheels/) needs no apt.
+  # gpiozero/lgpio come from wheels/ or PyPI into .venv when the system has none; only these may need apt:
+  local wheels="${PIP_FIND_LINKS:-$HERE/wheels}" want=() p
+  local venv_ok=1 venv_bare=0
+  if [ ! -x "$VENV_PY" ] && ! python3 -c 'import ensurepip' 2>/dev/null; then
+    # Ubuntu ships venv without ensurepip unless python3-venv is installed: create the venv without pip
+    # and bootstrap pip from a wheel (wheels/ or PyPI); no root needed.
+    if compgen -G "$wheels/pip-*.whl" >/dev/null || [ -z "${PIP_NO_INDEX:-}" ]; then venv_bare=1; else venv_ok=0; want+=(python3-venv); fi
   fi
+  python3 -c 'import evdev' 2>/dev/null || want+=(python3-evdev)
+  have grim || want+=(grim)
+  if [ ${#want[@]} -eq 0 ]; then
+    say "Đủ gói apt."
+  elif sudo -n true 2>/dev/null; then  # never asks for a password: only when sudo works without one
+    say "Thiếu: ${want[*]} — đang cài bằng sudo"
+    sudo -n apt-get install -y "${want[@]}" || warn "apt-get lỗi (mạng?)."
+    python3 -c 'import ensurepip' 2>/dev/null && { venv_ok=1; venv_bare=0; }
+  else
+    warn "Thiếu gói apt: ${want[*]} (người dùng $USER không có sudo không mật khẩu, bỏ qua)."
+    say  "   Người có quyền admin cài một lần:  sudo apt-get install -y ${want[*]}"
+    case " ${want[*]} " in *" python3-evdev "*) say "   Thiếu python3-evdev: nguồn tín hiệu nút USB (evdev) không dùng được; GPIO vẫn chạy." ;; esac
+    case " ${want[*]} " in *" grim "*) say "   Thiếu grim: chỉ mất chức năng chụp màn hình (verify ui, screenshot)." ;; esac
+  fi
+  [ "$venv_ok" = 1 ] || die "Không tạo được .venv: thiếu python3-venv và wheels/ không có pip. Nhờ admin cài python3-venv rồi chạy lại."
   have chromium || warn "Chưa có Chromium: cửa sổ trên màn hình Pi sẽ không mở (vẫn chạy được bằng trình duyệt)."
 
   head1 "Môi trường Python (.venv)"
@@ -84,9 +124,29 @@ cmd_install() {
     say "Tạo lại .venv để thấy lgpio/evdev/gpiozero của hệ thống"
     rm -rf .venv
   fi
-  [ -d .venv ] || python3 -m venv --system-site-packages .venv || die "Không tạo được .venv."
+  if [ ! -d .venv ]; then
+    if [ "$venv_bare" = 1 ]; then
+      say "Không có ensurepip (thiếu python3-venv): tạo .venv không kèm pip rồi cài pip từ wheel"
+      python3 -m venv --without-pip --system-site-packages .venv || die "Không tạo được .venv."
+      local pipwhl; pipwhl="$(compgen -G "$wheels/pip-*.whl" | sort -V | tail -1)"
+      if [ -z "$pipwhl" ]; then
+        local pyz="$RUN/pip.pyz"; mkdir -p "$RUN"
+        { curl -fsSL -o "$pyz" "https://bootstrap.pypa.io/pip/pip.pyz" && "$VENV_PY" "$pyz" install --quiet pip; } \
+          || { rm -rf .venv; die "Không tải được pip (cần Internet hoặc wheels/)."; }
+      else
+        "$VENV_PY" "$pipwhl/pip" install --quiet "$pipwhl" || { rm -rf .venv; die "Không cài được pip từ $pipwhl."; }
+      fi
+    else
+      python3 -m venv --system-site-packages .venv || die "Không tạo được .venv."
+    fi
+  fi
   PY="$VENV_PY"
-  if ! { "$PY" -m pip install --quiet --upgrade pip && "$PY" -m pip install --quiet -e ".[web,dev]"; }; then
+  # GPIO libraries: the system's (apt) when it has gpiozero >= 2 with lgpio, otherwise into .venv (no root)
+  local hw=()
+  "$PY" -c 'import lgpio, gpiozero, gpiozero.pins.lgpio, sys; sys.exit(int(gpiozero.__version__.split(".")[0]) < 2)' 2>/dev/null \
+    || hw=("gpiozero>=2.0" "lgpio")
+  [ ${#hw[@]} -eq 0 ] || say "gpiozero/lgpio: cài vào .venv (${hw[*]})"
+  if ! { "$PY" -m pip install --quiet --upgrade pip && "$PY" -m pip install --quiet -e ".[web,dev]" "${hw[@]}"; }; then
     "$PY" -c 'import tactmon, fastapi, uvicorn, websockets, yaml' 2>/dev/null || die "pip install lỗi (xem thông báo phía trên). Lần cài đầu cần Internet."
     warn "pip lỗi (không có Internet?). Thư viện đã cài từ trước vẫn dùng được, đi tiếp."
     "$PY" -c 'import openpyxl' 2>/dev/null || warn "Thiếu openpyxl: trạm vẫn đếm, nhưng chưa nạp/xuất được file cấu hình chuyền. Chạy lại khi có Internet."
@@ -377,7 +437,7 @@ cmd_autostart() {
       [ -d "$HOME/Desktop" ] && desktop_entry "$HOME/Desktop/takt-control.desktop" "app $mode" ""
       say "Đã bật tự mở cửa sổ ($mode) khi vào desktop, và tạo biểu tượng \"Giám sát Tact Time\" trên desktop và trong menu."
       say "Bấm biểu tượng khi cửa sổ đã mở: hỏi có đóng cửa sổ cũ và mở lại không (chương trình đếm không bị gián đoạn)."
-      say "Pi cần vào thẳng desktop: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin" ;;
+      say "Pi cần vào thẳng desktop: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin (Ubuntu: Settings > Users > Automatic Login)" ;;
     off) rm -f "$AUTOSTART" "$MENU_ENTRY" "$HOME/Desktop/takt-control.desktop"; say "Đã tắt tự mở khi vào desktop." ;;
     status) if [ -f "$AUTOSTART" ]; then say "tự mở khi vào desktop: BẬT ($(sed -n 's/^Exec=.* ui //p' "$AUTOSTART"))"; else say "tự mở khi vào desktop: tắt"; fi ;;
     *) die "autostart on [window|max|kiosk]|off|status" ;;
@@ -408,7 +468,8 @@ WantedBy=default.target
 EOF
       sysd daemon-reload && sysd enable takt-control || die "systemctl --user không chạy được (thử đăng nhập lại desktop)."
       # linger = the user's services start at boot, before (and without) a desktop login
-      loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER" || warn "Không bật được linger: dịch vụ chỉ chạy sau khi đăng nhập."
+      loginctl enable-linger "$USER" 2>/dev/null || sudo -n loginctl enable-linger "$USER" 2>/dev/null \
+        || warn "Không bật được linger: dịch vụ chỉ chạy sau khi đăng nhập (admin bật một lần: sudo loginctl enable-linger $USER)."
       say "Đã bật dịch vụ takt-control. Khởi động ngay: bash deploy/pi/takt.sh start" ;;
     off)
       sysd disable --now takt-control 2>/dev/null
@@ -493,7 +554,10 @@ cmd_check() { # is this Pi ready for the floor? exit 1 when something would stop
   if svc_enabled; then ok "dịch vụ tự chạy khi bật Pi: bật"; else bad "dịch vụ chưa bật (takt.sh service on)"; fi
   if svc_active; then ok "dịch vụ đang chạy (số lần tự chạy lại: $(sysd show takt-control -p NRestarts --value))"; else bad "dịch vụ không chạy (takt.sh logs -n)"; fi
   if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then ok "linger: dịch vụ chạy không cần đăng nhập"; else bad "linger tắt (sudo loginctl enable-linger $(id -un))"; fi
-  if grep -qs '^autologin-user=' /etc/lightdm/lightdm.conf; then ok "tự đăng nhập desktop: bật"; else bad "chưa tự đăng nhập desktop (sudo raspi-config nonint do_boot_behaviour B4)"; fi
+  if grep -qs '^autologin-user=' /etc/lightdm/lightdm.conf \
+     || grep -qsiE '^[[:space:]]*AutomaticLoginEnable[[:space:]]*=[[:space:]]*true' /etc/gdm3/custom.conf; then ok "tự đăng nhập desktop: bật"
+  elif [ -f /etc/gdm3/custom.conf ]; then bad "chưa tự đăng nhập desktop (Ubuntu: Settings > Users > Automatic Login, cần quyền admin)"
+  else bad "chưa tự đăng nhập desktop (sudo raspi-config nonint do_boot_behaviour B4)"; fi
   if [ -f "$AUTOSTART" ]; then ok "$(cmd_autostart status)"; else bad "chưa tự mở cửa sổ (takt.sh autostart on)"; fi
   if api_up; then
     ok "backend trả lời tại http://127.0.0.1:$PORT"
@@ -654,7 +718,7 @@ cmd_status() {
       if "$VENV_PY" -c "import $m" 2>/dev/null; then say "  $m: có"; else say "  $m: THIẾU (bash deploy/pi/takt.sh install)"; fi
     done
   else
-    warn "Chưa có .venv: bash deploy/pi/takt.sh install"
+    warn "Chưa có Python của ứng dụng (runtime/ hoặc .venv): bash deploy/pi/takt.sh install"
   fi
 
   head1 "Mật khẩu và khóa git"
@@ -697,7 +761,7 @@ cmd_update() {
 cmd_pack() {
   local out="${1:-$HOME/taktControl-$(date +%Y%m%d-%H%M).tar.gz}"
   head1 "Đóng gói mã vào $out"
-  tar -czf "$out" -C "$HERE" --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude='*.pyc' \
+  tar -czf "$out" -C "$HERE" --exclude=.venv --exclude=runtime --exclude=.git --exclude=__pycache__ --exclude='*.pyc' \
       --exclude=.pytest_cache --exclude=graphify-out --exclude=dist --exclude=build --exclude=history --exclude=data \
       --exclude=deploy/windows --exclude='config/config.yaml' --exclude='*.xlsx' --exclude=line_configs --transform "s,^\./,TACK_CONTROL/," . || die "tar lỗi."
   say "Xong: $out ($(du -h "$out" | cut -f1))"
@@ -738,7 +802,7 @@ FILE CẤU HÌNH DÂY CHUYỀN (.xlsx: sản phẩm, ca, công nhân, lý do ch�
   Cùng việc đó có trên màn hình: Cài đặt > File cấu hình.
 
 CÀI THỦ CÔNG TỪNG BƯỚC
-  1. install           cài gói apt còn thiếu (python3-venv, lgpio, evdev, gpiozero, grim) và tạo .venv
+  1. install           gói nén có runtime/: chỉ kiểm tra; không thì tạo .venv (Python 3.10+), apt chỉ khi sudo không cần mật khẩu
   2. password set      đổi mật khẩu quản trị từ admin (bắt buộc trước khi đưa vào dùng)
   3. git-key           tạo khóa SSH cho GitHub, in khóa để dán vào GitHub, kiểm tra kết nối (một lần)
   4. status            kiểm tra Python, thư viện, cổng, tiến trình, mật khẩu, khóa git, tự chạy

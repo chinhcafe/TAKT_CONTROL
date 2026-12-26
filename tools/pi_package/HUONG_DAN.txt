@@ -5,12 +5,21 @@ Trong gói:
   src/, config/, deploy/pi/, tests/, docs/   mã chương trình và công cụ trên Pi
   @LINEFILE@
       @STATIONS@
-  wheels/                                    thư viện Python cho Pi (aarch64, Python 3.11) - cài không cần Internet
+  runtime/                                   Python 3.11 riêng của ứng dụng (aarch64) + thư viện, không cần cài gì
   cai_dat.sh                                 cài + nạp cấu hình chuyền bằng một lệnh
 
-Yêu cầu: Raspberry Pi OS Bookworm 64-bit (bản desktop), người dùng thường có quyền sudo.
-Gói apt (python3-venv, python3-lgpio, python3-evdev, python3-gpiozero, grim) thường có sẵn;
-thiếu gói nào thì lần cài đầu cần Internet cho apt.
+Yêu cầu: Linux 64-bit ARM (aarch64), bản desktop: Raspberry Pi OS Bookworm hoặc Ubuntu 22.04.
+  Kiểm tra:  uname -m   phải ra aarch64.
+Gói mang Python riêng (runtime/): không dùng Python của máy, không tạo .venv, không chạy pip, không cần Internet,
+không hỏi mật khẩu sudo. Không có trong gói: evdev (nút bấm USB; dùng GPIO thì không cần), grim (chụp màn hình).
+
+VIỆC ADMIN LÀM MỘT LẦN (cần mật khẩu admin; không làm thì vẫn cài được nhưng thiếu chức năng tương ứng)
+  ls -l /dev/gpiochip0                      xem nhóm sở hữu chân GPIO (vd dialout, gpio)
+  sudo usermod -aG <nhóm> <user>            cho người dùng đọc GPIO (đăng xuất, đăng nhập lại)
+  sudo loginctl enable-linger <user>        chương trình đếm tự chạy khi bật máy, chưa cần đăng nhập
+  Tự đăng nhập desktop:  Pi OS: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin
+                         Ubuntu: Settings > Users > Automatic Login
+  Chưa có Chromium:      Pi OS: sudo apt install chromium     Ubuntu: sudo snap install chromium
 
 CÁCH CÀI
 1. Chép file @ARCHIVE@ vào thư mục nhà của Pi (USB hoặc scp).
@@ -21,11 +30,15 @@ CÁCH CÀI
    Không ghi mã trạm: chọn trạm sau trên màn hình Pi (Cài đặt > Công nhân).
    Thêm kiosk hoặc max sau mã trạm để đổi kiểu cửa sổ (mặc định window).
 3. Khi hỏi "Áp dụng? (y/N)" gõ y rồi Enter.
-4. Kiểm tra:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh check
+4. Kiểm tra:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh check      (SẴN SÀNG khi không còn LỖI)
+   Python đang dùng:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh status   (python: Python 3.11.x)
+5. Trên màn hình trạm: đổi mật khẩu admin (mặc định admin), thử công tắc ở Cài đặt > Tín hiệu > Kiểm tra phần cứng.
+   Khởi động lại máy để thấy chương trình và cửa sổ tự chạy.
 
 LƯU Ý
 - Đang có ca thì việc cài bị từ chối: kết thúc ca trước.
 - Giải nén đè lên ~/TAKT_CONTROL cũ được: config/config.yaml và data/ (dữ liệu ca) giữ nguyên.
+  .venv của bản cài cũ không còn dùng, xóa được:  rm -rf ~/TAKT_CONTROL/.venv
 - File cấu hình chuyền chứa tên công nhân: không chia sẻ gói này ra ngoài.
   Nạp xong có thể xóa:  rm ~/TAKT_CONTROL/line_configs/*.xlsx  (cấu hình đã lưu trong Pi).
 - Nạp lại file khác sau này:  bash ~/TAKT_CONTROL/deploy/pi/takt.sh line-import FILE.xlsx [MÃ_TRẠM]
