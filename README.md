@@ -58,7 +58,7 @@ deploy\windows\deploy_to_pi.bat deploy pi@<địa-chỉ>  :: HIỆN TRƯỜNG: c
 Không có mật khẩu admin (cả Ubuntu 22.04 trên Pi 400): dùng gói nén kèm Python 3.11 riêng (`tools\pack_pi.bat pack`, đính kèm mỗi GitHub Release). Tải và cài bằng một lệnh trên terminal của Pi (người dùng thường, không sudo; thêm mã trạm sau `cai_dat.sh` nếu muốn):
 
 ```bash
-cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.7.1/TACK_CONTROL-pi-v0.7.1.tar.gz && tar -xzf TACK_CONTROL-pi-v0.7.1.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh
+cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.8.0/TACK_CONTROL-pi-v0.8.0.tar.gz && tar -xzf TACK_CONTROL-pi-v0.8.0.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh
 ```
 
 Không có Internet: chép file `.tar.gz` bằng USB rồi chạy phần sau `&&` thứ nhất. Hướng dẫn: [docs/DEPLOY_PI.md](docs/DEPLOY_PI.md) (mục gói nén và mục Ubuntu 22.04).

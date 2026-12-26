@@ -1,9 +1,11 @@
 # Changelog
 
-## Chưa phát hành - file cấu hình chuyền mẫu trong repo và trong gói
+## v0.8.0 (2026-12-26) - file cấu hình chuyền mẫu trong repo và trong gói
 
 - `line_configs/MAU.xlsx`: file cấu hình chuyền mẫu, dữ liệu bịa (`python -m tactmon.linefile template`: chuyền `lapa`, sản phẩm SP-001/SP-002, ca sáng/đêm, công nhân mẫu A/B/C, trạm `T1` 2 vị trí GPIO 26/19, `T2` 1 vị trí). Là `.xlsx` duy nhất được `.gitignore` cho vào repo; file cấu hình thật trong `line_configs/` vẫn bị chặn.
 - `pack_pi`: không còn chép `line_configs/` theo danh sách file git (file mẫu chỉ vào gói một lần, khi là file cấu hình được chọn). Gói phát hành mang file mẫu: `cai_dat.sh` hỏi trước khi nạp.
+- Gói: `TACK_CONTROL-pi-v0.8.0.tar.gz` (36.4 MB, mang file mẫu `line_configs/MAU.xlsx`), SHA-256 `d6de0363320d4d7a17c423998c8b738cc8e223c352e6369a6b067454f193823b`, đính kèm GitHub Release v0.8.0. Tải và cài trên Pi:
+  `cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.8.0/TACK_CONTROL-pi-v0.8.0.tar.gz && tar -xzf TACK_CONTROL-pi-v0.8.0.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh`
 
 ## v0.7.1 (2026-12-26) - linger không bắt buộc khi máy tự đăng nhập, lệnh tải một dòng
 

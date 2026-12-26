@@ -90,10 +90,10 @@ Bật tự đăng nhập: Settings > Users > Unlock > Automatic Login (hoặc `A
 **B. Người dùng thường tải và cài** (không sudo). Một dòng trên terminal của Pi, có Internet:
 
 ```bash
-cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.7.1/TACK_CONTROL-pi-v0.7.1.tar.gz && tar -xzf TACK_CONTROL-pi-v0.7.1.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh
+cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.8.0/TACK_CONTROL-pi-v0.8.0.tar.gz && tar -xzf TACK_CONTROL-pi-v0.8.0.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh
 ```
 
-Thêm mã trạm sau `cai_dat.sh` để nạp luôn (vd `cai_dat.sh FA1`), thêm `max` hoặc `kiosk` để đổi kiểu cửa sổ. Bản mới hơn: thay `v0.7.1` (hai chỗ) bằng số bản ở trang Releases. Không có Internet: chép file `.tar.gz` vào thư mục nhà bằng USB, rồi `cd ~ && tar -xzf TACK_CONTROL-pi-v0.7.1.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh`.
+Thêm mã trạm sau `cai_dat.sh` để nạp luôn (gói phát hành mang file mẫu: `cai_dat.sh T1` hoặc `T2`), thêm `max` hoặc `kiosk` để đổi kiểu cửa sổ. Bản mới hơn: thay `v0.8.0` (hai chỗ) bằng số bản ở trang Releases. Không có Internet: chép file `.tar.gz` vào thư mục nhà bằng USB, rồi `cd ~ && tar -xzf TACK_CONTROL-pi-v0.8.0.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh`.
 
 Kết quả mong đợi: dòng `Python kèm gói: Python 3.11.18`, mục `Python kèm gói (runtime/)` không có `Lỗi:`, rồi cấu hình, dịch vụ, cửa sổ, và bảng kiểm tra. `evdev không có trong gói` và `Không có grim` là thông báo, không phải lỗi.
 
