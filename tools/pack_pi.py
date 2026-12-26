@@ -36,7 +36,8 @@ PROJECT = Path(__file__).resolve().parent.parent
 FILES = Path(__file__).resolve().parent / "pi_package"
 TOOL = "pack_pi"
 TOP = "TAKT_CONTROL"  # folder created on the Pi (deploy_to_pi.bat uses the same name)
-SKIP = ("deploy/windows/", "docs/screenshots/", "graphify-out/")
+# line_configs/ goes in only as the chosen line file (the tracked sample MAU.xlsx would otherwise ride along twice)
+SKIP = ("deploy/windows/", "docs/screenshots/", "graphify-out/", "line_configs/")
 PREFIX = "TACK_CONTROL-pi-v"
 # runtime + test libraries of pyproject [web,dev] (gpiozero/lgpio/evdev come from apt on the Pi)
 PI_LIBS = ["PyYAML", "openpyxl", "et_xmlfile", "fastapi", "starlette", "pydantic", "pydantic_core", "anyio",

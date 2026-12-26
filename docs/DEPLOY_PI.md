@@ -16,9 +16,9 @@ Cập nhật sau này: `bash ~/TAKT_CONTROL/deploy/pi/bootstrap_pi.sh` (git pull
 
 ### Gói nén mang sang Pi (không cần Internet, không cần mạng tới PC)
 
-Trên PC: nhấp đúp `tools\pack_pi.bat`, chọn 1 (hoặc `tools\pack_pi.bat pack [line_configs\TEN.xlsx] [--force]`). Kết quả: `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` (~37 MB) gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (tự chọn khi chỉ có một file, bỏ qua `*.backup.xlsx`; được kiểm tra trước), **Python riêng** `runtime/` (CPython 3.11 aarch64 của python-build-standalone, ghim URL và SHA-256 trong `tools/pack_pi.py`) với thư viện đã cài sẵn (đúng phiên bản trong `.venv` của PC, thêm gpiozero 2 và lgpio; `tactmon.pth` trỏ tới `src/`), `cai_dat.sh` và `HUONG_DAN.txt`. Python tải một lần vào `build\pi_runtime\` (cần Internet ở PC lần đầu). Gói đã có thì không ghi đè: `--force` chuyển bản cũ vào `dist\OLD\`. `pack_pi.bat check` giải nén thử, kiểm tra quyền chạy/LF, file cấu hình chuyền, Python và các `.so` đúng aarch64/cp311, `tactmon.pth` trỏ đúng `src/`. Mẫu hai file chỉ có trong gói: `tools/pi_package/`.
+Trên PC: nhấp đúp `tools\pack_pi.bat`, chọn 1 (hoặc `tools\pack_pi.bat pack [line_configs\TEN.xlsx] [--force]`). Kết quả: `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` (~37 MB) gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (tự chọn khi chỉ có một file, bỏ qua `*.backup.xlsx`; được kiểm tra trước; chỉ có file mẫu `MAU.xlsx` thì gói mang file mẫu; có thêm file thật thì chọn file hoặc ghi tên trong lệnh), **Python riêng** `runtime/` (CPython 3.11 aarch64 của python-build-standalone, ghim URL và SHA-256 trong `tools/pack_pi.py`) với thư viện đã cài sẵn (đúng phiên bản trong `.venv` của PC, thêm gpiozero 2 và lgpio; `tactmon.pth` trỏ tới `src/`), `cai_dat.sh` và `HUONG_DAN.txt`. Python tải một lần vào `build\pi_runtime\` (cần Internet ở PC lần đầu). Gói đã có thì không ghi đè: `--force` chuyển bản cũ vào `dist\OLD\`. `pack_pi.bat check` giải nén thử, kiểm tra quyền chạy/LF, file cấu hình chuyền, Python và các `.so` đúng aarch64/cp311, `tactmon.pth` trỏ đúng `src/`. Mẫu hai file chỉ có trong gói: `tools/pi_package/`.
 
-Gói không có file cấu hình chuyền được đính kèm GitHub Release của mỗi bản (repo công khai: **không** đính kèm gói có file `.xlsx`, vì có tên công nhân). Tải thẳng trên Pi (có Internet):
+Gói đính kèm GitHub Release chỉ mang file mẫu `line_configs/MAU.xlsx` (dữ liệu bịa); repo công khai: **không** đính kèm gói có file cấu hình chuyền thật (có tên công nhân). Gói có file mẫu: `cai_dat.sh` hỏi `Áp dụng? (y/N)` trước khi nạp; gõ `y` để thử với trạm `T1`/`T2` (vd `cai_dat.sh T1`), gõ Enter để bỏ qua và nạp file thật sau bằng `takt.sh line-import`. Tải thẳng trên Pi (có Internet):
 
     cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v<VERSION>/TACK_CONTROL-pi-v<VERSION>.tar.gz
 
@@ -134,7 +134,7 @@ Cần biết:
 - Không nạp được khi đang có ca. Một lỗi trong file thì không đổi gì.
 - Sheet có dữ liệu **thay toàn bộ** phần đó: xem kỹ mục "ngừng dùng" ở bản xem trước. Nếu đã sửa trên màn hình sau lần nạp trước, hãy xuất ra file trước rồi sửa trên file đó.
 - File xuất từ một trạm chỉ chứa trạm đó: giữ file gốc của cả chuyền.
-- File chứa họ tên công nhân. `*.xlsx` và `line_configs/` không được đưa vào git, `push` cũng không chép chúng.
+- File chứa họ tên công nhân. `*.xlsx` và `line_configs/` không được đưa vào git. Ngoại lệ duy nhất: `line_configs/MAU.xlsx`, file mẫu dữ liệu bịa (chuyền `lapa`, trạm `T1`/`T2`, công nhân mẫu A/B/C; tạo lại bằng `python -m tactmon.linefile template line_configs\MAU.xlsx`). Sao chép nó thành file của chuyền thật, đặt cạnh nó trong `line_configs\` (file thật vẫn bị `.gitignore` chặn).
 - Pi cần thư viện `openpyxl` (tự cài khi `deploy` có Internet).
 
 ## 0. Chuẩn bị phần cứng (đọc trước khi nối dây)

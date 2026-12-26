@@ -99,6 +99,18 @@ def test_package_has_code_line_file_runtime_and_installer_but_no_pc_only_files(p
     assert pack_pi.inspect_package(out) == []
 
 
+def test_a_tracked_sample_line_file_is_packed_once(project: Path, tmp_path: Path) -> None:
+    (project / "line_configs" / "MAU.xlsx").write_bytes(b"xlsx")
+    subprocess.run(["git", "add", "-f", "line_configs/MAU.xlsx"], cwd=project, check=True)
+    out = pack_pi.package_path(project)
+    pack_pi.build_package(project, out, project / "line_configs" / "MAU.xlsx", _runtime(tmp_path), _site(tmp_path))
+    with tarfile.open(out) as tar:
+        names = tar.getnames()
+    assert names.count(f"{pack_pi.TOP}/line_configs/MAU.xlsx") == 1
+    assert not any(n.endswith("JAT1.xlsx") for n in names)
+    assert pack_pi.inspect_package(out) == []
+
+
 def test_runtime_keeps_modes_and_symlinks_and_pth_points_at_src(project: Path, tmp_path: Path) -> None:
     out = _build(project, tmp_path)
     top = pack_pi.TOP

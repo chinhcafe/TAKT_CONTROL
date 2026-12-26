@@ -7,9 +7,10 @@ config/config.yaml
 graphify-out/
 deploy/windows/pi_target.ini
 history/
-# line configuration files hold worker names: never committed
+# line configuration files hold worker names: never committed (except the made-up sample line_configs/MAU.xlsx)
 *.xlsx
-line_configs/
+line_configs/*
+!line_configs/MAU.xlsx
 dist/
 build/
 *.egg-info/
