@@ -67,24 +67,33 @@ Các mục 1 đến 3 bên dưới (`install_pi.sh`, `/opt/tactmon`) là cách c
 
 Dùng gói nén (mục trên): gói kèm Python 3.11 nên Python 3.10 của Ubuntu không ảnh hưởng, và người vận hành không cần mật khẩu admin để cài. Trạng thái: gói đã kiểm tra trên PC (`pack_pi.bat check`: Python và thư viện đúng aarch64/cp311); **chưa chạy trên Pi Ubuntu thật**. Lần đầu ở hiện trường, làm đủ các bước dưới và ghi kết quả vào [PI_TEST_REPORT.md](PI_TEST_REPORT.md).
 
-**A. Admin làm một lần** (cần mật khẩu admin; bỏ qua mục đã có):
+**A. Kiểm tra trước, admin chỉ làm phần còn thiếu.** Người dùng thường tự kiểm tra (không sudo):
 
 ```bash
-uname -m                                   # phải là aarch64 (Ubuntu 64-bit). armv7l = bản 32-bit: gói không chạy
-ls -l /dev/gpiochip0                       # xem nhóm sở hữu (vd root:dialout hoặc root:gpio)
-sudo usermod -aG dialout,gpio <user>       # chỉ các nhóm có thật ở dòng trên; thêm input nếu dùng nút USB
-sudo loginctl enable-linger <user>         # chương trình đếm chạy khi bật máy, chưa cần đăng nhập
-sudo snap install chromium                 # nếu chưa có Chromium (cửa sổ trạm)
+uname -m      # phải là aarch64 (Ubuntu 64-bit). armv7l = bản 32-bit: gói không chạy
+ls -l /dev/gpiochip0; id; [ -r /dev/gpiochip0 ] && [ -w /dev/gpiochip0 ] && echo "GPIO: CÓ QUYỀN" || echo "GPIO: KHÔNG CÓ QUYỀN"
+command -v chromium || echo "chưa có Chromium"
 ```
 
-Bật tự đăng nhập: Settings > Users > Unlock > Automatic Login (hoặc `AutomaticLoginEnable=true` và `AutomaticLogin=<user>` trong `/etc/gdm3/custom.conf`). Đổi nhóm xong phải đăng xuất rồi đăng nhập lại. Không có admin: vẫn cài và chạy được, nhưng GPIO báo không có quyền, dịch vụ chỉ chạy sau khi đăng nhập, và `check` báo LỖI ở các dòng tương ứng.
-
-**B. Người dùng thường cài** (không sudo):
+Chỉ khi thiếu, admin làm một lần (cần mật khẩu admin):
 
 ```bash
-cd ~ && tar -xzf TACK_CONTROL-pi-v<VERSION>.tar.gz          # tạo ~/TAKT_CONTROL
-bash ~/TAKT_CONTROL/cai_dat.sh FA1                           # mã trạm; bỏ trống = chọn trên màn hình; thêm max|kiosk
+sudo usermod -aG <nhóm> <user>             # GPIO: KHÔNG CÓ QUYỀN; <nhóm> = cột thứ 4 của ls -l ở trên (vd dialout, gpio)
+sudo snap install chromium                 # chưa có Chromium (cửa sổ trạm)
+sudo loginctl enable-linger <user>         # CHỈ khi máy KHÔNG tự đăng nhập (xem dưới)
 ```
+
+Linger: máy đã tự đăng nhập sau khi khởi động thì **không cần**, vì dịch vụ của người dùng chạy theo phiên đăng nhập tự động; `check` khi đó chỉ ghi `??` (không tính lỗi). Không có linger thì đăng xuất là dừng đếm.
+
+Bật tự đăng nhập: Settings > Users > Unlock > Automatic Login (hoặc `AutomaticLoginEnable=true` và `AutomaticLogin=<user>` trong `/etc/gdm3/custom.conf`). Đổi nhóm xong phải đăng xuất rồi đăng nhập lại. Không có admin: vẫn cài và chạy được; thiếu quyền GPIO thì nguồn tín hiệu GPIO không khởi động (`check` báo LỖI ở dòng nguồn tín hiệu).
+
+**B. Người dùng thường tải và cài** (không sudo). Một dòng trên terminal của Pi, có Internet:
+
+```bash
+cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.7.1/TACK_CONTROL-pi-v0.7.1.tar.gz && tar -xzf TACK_CONTROL-pi-v0.7.1.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh
+```
+
+Thêm mã trạm sau `cai_dat.sh` để nạp luôn (vd `cai_dat.sh FA1`), thêm `max` hoặc `kiosk` để đổi kiểu cửa sổ. Bản mới hơn: thay `v0.7.1` (hai chỗ) bằng số bản ở trang Releases. Không có Internet: chép file `.tar.gz` vào thư mục nhà bằng USB, rồi `cd ~ && tar -xzf TACK_CONTROL-pi-v0.7.1.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh`.
 
 Kết quả mong đợi: dòng `Python kèm gói: Python 3.11.18`, mục `Python kèm gói (runtime/)` không có `Lỗi:`, rồi cấu hình, dịch vụ, cửa sổ, và bảng kiểm tra. `evdev không có trong gói` và `Không có grim` là thông báo, không phải lỗi.
 

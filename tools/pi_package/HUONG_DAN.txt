@@ -14,9 +14,10 @@ Gói mang Python riêng (runtime/): không dùng Python của máy, không tạo
 không hỏi mật khẩu sudo. Không có trong gói: evdev (nút bấm USB; dùng GPIO thì không cần), grim (chụp màn hình).
 
 VIỆC ADMIN LÀM MỘT LẦN (cần mật khẩu admin; không làm thì vẫn cài được nhưng thiếu chức năng tương ứng)
+  Tự kiểm tra trước (không sudo):  [ -r /dev/gpiochip0 ] && [ -w /dev/gpiochip0 ] && echo CO_QUYEN   (có thì bỏ qua 2 dòng dưới)
   ls -l /dev/gpiochip0                      xem nhóm sở hữu chân GPIO (vd dialout, gpio)
   sudo usermod -aG <nhóm> <user>            cho người dùng đọc GPIO (đăng xuất, đăng nhập lại)
-  sudo loginctl enable-linger <user>        chương trình đếm tự chạy khi bật máy, chưa cần đăng nhập
+  sudo loginctl enable-linger <user>        CHỈ khi máy không tự đăng nhập (tự đăng nhập rồi thì không cần)
   Tự đăng nhập desktop:  Pi OS: sudo raspi-config > System Options > Boot / Auto Login > Desktop Autologin
                          Ubuntu: Settings > Users > Automatic Login
   Chưa có Chromium:      Pi OS: sudo apt install chromium     Ubuntu: sudo snap install chromium

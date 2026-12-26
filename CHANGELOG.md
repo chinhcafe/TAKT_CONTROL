@@ -1,5 +1,10 @@
 # Changelog
 
+## Chưa phát hành - linger không bắt buộc khi máy tự đăng nhập, lệnh tải một dòng
+
+- `takt.sh check`: linger tắt nhưng máy tự đăng nhập desktop (lightdm hoặc GDM) thì chỉ ghi `??`, không còn tính LỖI (dịch vụ của người dùng chạy theo phiên đăng nhập tự động). Không tự đăng nhập thì vẫn là LỖI.
+- Tài liệu: README và `docs/DEPLOY_PI.md` mục Ubuntu 22.04 có nguyên dòng lệnh tải từ GitHub Release và cài; mục admin đổi thành "kiểm tra trước, chỉ làm phần thiếu" (lệnh tự kiểm tra quyền `/dev/gpiochip0` không cần sudo; linger chỉ khi không tự đăng nhập).
+
 ## v0.7.0 (2026-12-26) - gói nén kèm Python riêng, Ubuntu 22.04, cài không cần mật khẩu admin
 
 - **Gói nén kèm Python 3.11** (`tools\pack_pi.bat`): `runtime/` là CPython 3.11.18 aarch64 của python-build-standalone (ghim URL + SHA-256, đối chiếu `SHA256SUMS` của bản phát hành; tải một lần vào `build\pi_runtime\`), thư viện cài sẵn vào `runtime/` trên PC (`pip --target`, đúng phiên bản trong `.venv`, thêm gpiozero 2 và lgpio), `tactmon.pth` trỏ tới `src/`. Gói ~37 MB, không còn `wheels/`. `check` kiểm tra Python và mọi `.so` là aarch64/cp311, `tactmon.pth` trỏ đúng `src/`.

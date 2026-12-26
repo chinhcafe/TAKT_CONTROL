@@ -553,9 +553,14 @@ cmd_check() { # is this Pi ready for the floor? exit 1 when something would stop
   if [ -f "$FIELD_CONF" ]; then ok "cấu hình hiện trường $FIELD_CONF, dữ liệu $DB"; else bad "chưa có $FIELD_CONF (takt.sh deploy)"; fi
   if svc_enabled; then ok "dịch vụ tự chạy khi bật Pi: bật"; else bad "dịch vụ chưa bật (takt.sh service on)"; fi
   if svc_active; then ok "dịch vụ đang chạy (số lần tự chạy lại: $(sysd show takt-control -p NRestarts --value))"; else bad "dịch vụ không chạy (takt.sh logs -n)"; fi
-  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then ok "linger: dịch vụ chạy không cần đăng nhập"; else bad "linger tắt (sudo loginctl enable-linger $(id -un))"; fi
-  if grep -qs '^autologin-user=' /etc/lightdm/lightdm.conf \
-     || grep -qsiE '^[[:space:]]*AutomaticLoginEnable[[:space:]]*=[[:space:]]*true' /etc/gdm3/custom.conf; then ok "tự đăng nhập desktop: bật"
+  local autologin=0
+  grep -qs '^autologin-user=' /etc/lightdm/lightdm.conf \
+    || grep -qsiE '^[[:space:]]*AutomaticLoginEnable[[:space:]]*=[[:space:]]*true' /etc/gdm3/custom.conf && autologin=1
+  # linger only matters without autologin: the user's services start with the (automatic) desktop session anyway
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then ok "linger: dịch vụ chạy không cần đăng nhập"
+  elif [ "$autologin" = 1 ]; then note "linger tắt: dịch vụ chạy khi máy tự đăng nhập (đủ dùng; đăng xuất thì dừng đếm)"
+  else bad "linger tắt (sudo loginctl enable-linger $(id -un))"; fi
+  if [ "$autologin" = 1 ]; then ok "tự đăng nhập desktop: bật"
   elif [ -f /etc/gdm3/custom.conf ]; then bad "chưa tự đăng nhập desktop (Ubuntu: Settings > Users > Automatic Login, cần quyền admin)"
   else bad "chưa tự đăng nhập desktop (sudo raspi-config nonint do_boot_behaviour B4)"; fi
   if [ -f "$AUTOSTART" ]; then ok "$(cmd_autostart status)"; else bad "chưa tự mở cửa sổ (takt.sh autostart on)"; fi
