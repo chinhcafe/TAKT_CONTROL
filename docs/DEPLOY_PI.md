@@ -18,7 +18,11 @@ Cập nhật sau này: `bash ~/TAKT_CONTROL/deploy/pi/bootstrap_pi.sh` (git pull
 
 Trên PC: nhấp đúp `tools\pack_pi.bat`, chọn 1 (hoặc `tools\pack_pi.bat pack [line_configs\TEN.xlsx] [--force]`). Kết quả: `dist\TACK_CONTROL-pi-v<VERSION>.tar.gz` (~37 MB) gồm mã đã commit, file cấu hình chuyền trong `line_configs\` (tự chọn khi chỉ có một file, bỏ qua `*.backup.xlsx`; được kiểm tra trước), **Python riêng** `runtime/` (CPython 3.11 aarch64 của python-build-standalone, ghim URL và SHA-256 trong `tools/pack_pi.py`) với thư viện đã cài sẵn (đúng phiên bản trong `.venv` của PC, thêm gpiozero 2 và lgpio; `tactmon.pth` trỏ tới `src/`), `cai_dat.sh` và `HUONG_DAN.txt`. Python tải một lần vào `build\pi_runtime\` (cần Internet ở PC lần đầu). Gói đã có thì không ghi đè: `--force` chuyển bản cũ vào `dist\OLD\`. `pack_pi.bat check` giải nén thử, kiểm tra quyền chạy/LF, file cấu hình chuyền, Python và các `.so` đúng aarch64/cp311, `tactmon.pth` trỏ đúng `src/`. Mẫu hai file chỉ có trong gói: `tools/pi_package/`.
 
-Trên Pi:
+Gói không có file cấu hình chuyền được đính kèm GitHub Release của mỗi bản (repo công khai: **không** đính kèm gói có file `.xlsx`, vì có tên công nhân). Tải thẳng trên Pi (có Internet):
+
+    cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v<VERSION>/TACK_CONTROL-pi-v<VERSION>.tar.gz
+
+Hoặc chép gói bằng USB/scp. Trên Pi:
 
     cd ~ && tar -xzf TACK_CONTROL-pi-v<VERSION>.tar.gz
     bash ~/TAKT_CONTROL/cai_dat.sh FA1          # mã trạm; bỏ trống = chọn trên màn hình Pi; thêm max|kiosk nếu cần

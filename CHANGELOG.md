@@ -1,6 +1,6 @@
 # Changelog
 
-## Chưa phát hành - gói nén kèm Python riêng, Ubuntu 22.04, cài không cần mật khẩu admin
+## v0.7.0 (2026-12-26) - gói nén kèm Python riêng, Ubuntu 22.04, cài không cần mật khẩu admin
 
 - **Gói nén kèm Python 3.11** (`tools\pack_pi.bat`): `runtime/` là CPython 3.11.18 aarch64 của python-build-standalone (ghim URL + SHA-256, đối chiếu `SHA256SUMS` của bản phát hành; tải một lần vào `build\pi_runtime\`), thư viện cài sẵn vào `runtime/` trên PC (`pip --target`, đúng phiên bản trong `.venv`, thêm gpiozero 2 và lgpio), `tactmon.pth` trỏ tới `src/`. Gói ~37 MB, không còn `wheels/`. `check` kiểm tra Python và mọi `.so` là aarch64/cp311, `tactmon.pth` trỏ đúng `src/`.
 - Trên Pi: có `runtime/` thì `takt.sh` dùng `runtime/bin/python3`; bước cài chỉ kiểm tra, không tạo `.venv`, không pip, không apt, không cần Internet, không hỏi mật khẩu. Chạy được trên Pi OS Bookworm và Ubuntu 22.04 (aarch64) bất kể Python của máy. `cai_dat.sh` dừng sớm nếu máy không phải aarch64 hoặc gói thiếu `runtime/`.
@@ -8,6 +8,8 @@
 - Ubuntu 22.04: Chromium snap dùng hồ sơ trong `~/snap/chromium/common/takt-chromium`; `check` nhận tự đăng nhập GDM (`/etc/gdm3/custom.conf`). Hướng dẫn cài và chạy lần đầu: `docs/DEPLOY_PI.md` mục Ubuntu 22.04, `HUONG_DAN.txt` trong gói.
 - 252 test đạt trên Python 3.12 (PC) và 3.10. **Chưa chạy trên Pi thật** (cả Pi OS lẫn Ubuntu) với gói có `runtime/`.
 - Sửa lệch phiên bản: `pyproject.toml` và `tactmon.__version__` còn 0.5.1 ở v0.6.0.
+- Gói: `TACK_CONTROL-pi-v0.7.0.tar.gz` (36.4 MB, không có file cấu hình chuyền), SHA-256 `369fc01009600d53ff626f51148bb33c349d4ec4671154877af593e69a778fb3`, đính kèm GitHub Release v0.7.0. Tải và cài trên Pi:
+  `cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.7.0/TACK_CONTROL-pi-v0.7.0.tar.gz && tar -xzf TACK_CONTROL-pi-v0.7.0.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh`
 
 ## v0.6.0 (2026-12-08) - gói nén cài Pi không cần Internet
 
