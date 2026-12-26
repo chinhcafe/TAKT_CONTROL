@@ -1,9 +1,11 @@
 # Changelog
 
-## Chưa phát hành - linger không bắt buộc khi máy tự đăng nhập, lệnh tải một dòng
+## v0.7.1 (2026-12-26) - linger không bắt buộc khi máy tự đăng nhập, lệnh tải một dòng
 
 - `takt.sh check`: linger tắt nhưng máy tự đăng nhập desktop (lightdm hoặc GDM) thì chỉ ghi `??`, không còn tính LỖI (dịch vụ của người dùng chạy theo phiên đăng nhập tự động). Không tự đăng nhập thì vẫn là LỖI.
 - Tài liệu: README và `docs/DEPLOY_PI.md` mục Ubuntu 22.04 có nguyên dòng lệnh tải từ GitHub Release và cài; mục admin đổi thành "kiểm tra trước, chỉ làm phần thiếu" (lệnh tự kiểm tra quyền `/dev/gpiochip0` không cần sudo; linger chỉ khi không tự đăng nhập).
+- Gói: `TACK_CONTROL-pi-v0.7.1.tar.gz` (36.4 MB, không có file cấu hình chuyền), SHA-256 `ea80516c166272f4536cc4b420906e2fe5fe8903c647be2b1d4956d186759056`, đính kèm GitHub Release v0.7.1. Tải và cài trên Pi:
+  `cd ~ && curl -fLO https://github.com/chinhcafe/TAKT_CONTROL/releases/download/v0.7.1/TACK_CONTROL-pi-v0.7.1.tar.gz && tar -xzf TACK_CONTROL-pi-v0.7.1.tar.gz && bash ~/TAKT_CONTROL/cai_dat.sh`
 
 ## v0.7.0 (2026-12-26) - gói nén kèm Python riêng, Ubuntu 22.04, cài không cần mật khẩu admin
 
