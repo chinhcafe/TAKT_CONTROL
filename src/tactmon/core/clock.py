@@ -31,6 +31,9 @@ def iso_utc(dt: datetime) -> str:
 
 
 def parse_iso(text: str) -> datetime:
+    # Python 3.10 fromisoformat() rejects the "Z" suffix that iso_utc() writes (3.11+ accepts it).
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
     return datetime.fromisoformat(text).astimezone(timezone.utc)
 
 
